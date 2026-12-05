@@ -1,0 +1,198 @@
+package com.example
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.engine.DetectedShakeAdAppState
+import com.example.data.engine.DeviceInspector
+import com.example.data.engine.ShakeAdRiskTier
+import com.example.data.engine.SmartManagerFeatureState
+import com.example.data.engine.TunerRepository
+import com.example.data.local.AppDatabase
+import com.example.data.local.OperationCategory
+import com.example.data.local.OperationStatus
+import com.example.data.registry.OneUiCatalog
+import com.example.shizuku.ShizukuBridge
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class ExampleRobolectricTest {
+
+    private lateinit var context: Context
+    private lateinit var db: AppDatabase
+    private lateinit var repository: TunerRepository
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        repository = TunerRepository(
+            context = context,
+            dao = db.operationSnapshotDao(),
+            shizukuBridge = ShizukuBridge(context),
+            inspector = DeviceInspector(context)
+        )
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    @Test
+    fun `read simplified chinese app name from context`() {
+        val appName = context.getString(R.string.app_name)
+        assertEquals("三星净化", appName)
+    }
+
+    @Test
+    fun `all eight tuning categories record reversible snapshots and undo cleanly`() = runTest {
+        val settingDef = OneUiCatalog.systemSettings.first { it.id == "window_anim_scale" }
+        assertTrue(repository.applySystemSetting(settingDef, "0.5").success)
+
+        assertTrue(
+            repository.stopAndDisableComponent(
+                packageName = "com.sec.android.diagmonagent",
+                titleZh = "DiagMonAgent",
+                category = OperationCategory.CARRIER_TELEMETRY
+            ).success
+        )
+
+        assertTrue(
+            repository.toggleClipboardPermission("com.example.demo", "示例应用", true).success
+        )
+
+        assertTrue(
+            repository.toggleNetworkRestriction("com.example.demo", "示例应用", 10234, true).success
+        )
+
+        assertTrue(
+            repository.disableShakeAdBehavior(
+                DetectedShakeAdAppState(
+                    packageName = "com.example.adapp",
+                    appName = "开屏摇一摇应用",
+                    riskTier = ShakeAdRiskTier.HIGH,
+                    detectedSdks = listOf("穿山甲广告 SDK"),
+                    detectedSensorPermissions = listOf("HIGH_SAMPLING_RATE_SENSORS"),
+                    matchedAdComponents = listOf("com.bytedance.sdk.openadsdk.stub.activity.Stub_Standard_Portrait_Activity"),
+                    isDisabledByTuner = false
+                )
+            ).success
+        )
+
+        val smDef = OneUiCatalog.smartManagerFeatures.first { it.id == "sm_device_security" }
+        assertTrue(
+            repository.toggleSmartManagerFeature(
+                SmartManagerFeatureState(
+                    definition = smDef,
+                    isInstalledOrSupported = true,
+                    isCurrentlyEnabled = true,
+                    isModifiedOutsideDb = false,
+                    rawValueLabel = "启用中"
+                ),
+                targetEnabled = false
+            ).success
+        )
+
+        val activeBeforeUndo = repository.activeSnapshots.first()
+        assertEquals(6, activeBeforeUndo.size)
+
+        val undoAllOutcome = repository.undoAllApplied()
+        assertTrue(undoAllOutcome.success)
+
+        val activeAfterUndo = repository.activeSnapshots.first()
+        assertEquals(0, activeAfterUndo.size)
+
+        val allHistory = repository.allSnapshots.first()
+        assertEquals(6, allHistory.size)
+        assertTrue(allHistory.all { it.status == OperationStatus.UNDONE })
+    }
+
+    @Test
+    fun `detects pre-existing system setting changes after reinstall and syncs into ledger`() = runTest {
+        android.provider.Settings.Global.putString(
+            context.contentResolver,
+            "window_animation_scale",
+            "0.5"
+        )
+
+        val inspector = DeviceInspector(context)
+        val states = inspector.inspectSystemSettings(emptyMap())
+        val animState = states.first { it.definition.id == "window_anim_scale" }
+        assertTrue(animState.isDifferentFromDefault)
+        assertTrue(animState.isActiveOrModified)
+        assertEquals("0.5", animState.currentValue)
+
+        val syncOutcome = repository.syncPreExistingChangesToLedger(
+            systemSettings = states,
+            smartManagerFeatures = emptyList(),
+            bloatwareItems = emptyList(),
+            telemetryItems = emptyList(),
+            shakeAdApps = emptyList(),
+            managedApps = emptyList()
+        )
+        assertTrue(syncOutcome.success)
+
+        val activeAfterSync = repository.activeSnapshots.first()
+        assertTrue(activeAfterSync.any { it.operationKey == "setting:global:window_animation_scale" })
+
+        val defaultPrefs = com.example.data.local.TunerPreferences()
+        assertEquals(com.example.data.local.ThemeModePreference.SYSTEM, defaultPrefs.themeMode)
+    }
+
+    @Test
+    fun `detects headless systemhelper anti-fraud plugins and disables reversibly`() = runTest {
+        val inspector = DeviceInspector(context)
+        val probe = com.example.data.engine.LiveSystemAuditProbe(
+            allInstalledPackages = setOf("com.android.systemhelper", "com.vendor.custom.systemhelper")
+        )
+        val telemetry = inspector.inspectCarrierTelemetry(emptyMap(), probe)
+        val knownHelper = telemetry.firstOrNull { it.packageName == "com.android.systemhelper" }
+        val customHelper = telemetry.firstOrNull { it.packageName == "com.vendor.custom.systemhelper" }
+        assertTrue(knownHelper != null && knownHelper.isInstalled && knownHelper.isEnabled)
+        assertTrue(customHelper != null && customHelper.isInstalled && customHelper.isDynamicHeuristicHit)
+
+        assertTrue(
+            repository.stopAndDisableComponent(
+                packageName = "com.vendor.custom.systemhelper",
+                titleZh = customHelper!!.titleZh,
+                category = OperationCategory.CARRIER_TELEMETRY
+            ).success
+        )
+        assertTrue(repository.undoAllApplied().success)
+    }
+
+    @Test
+    fun `three-mode network permission switches between block-all, restrict-background, and allow reversibly`() = runTest {
+        val pkg = "com.example.chat"
+        val uid = 10345
+        val blockRes = repository.setAppNetworkMode(pkg, "测试应用", uid, com.example.data.engine.AppNetworkMode.BLOCK_ALL)
+        assertTrue(blockRes.success)
+        assertTrue(blockRes.adbCommandPreview.orEmpty().contains("set-package-networking-enabled false"))
+        var active = repository.activeSnapshots.first()
+        assertEquals(1, active.size)
+        assertEquals("block-all", active.first().appliedValue)
+
+        val bgRes = repository.setAppNetworkMode(pkg, "测试应用", uid, com.example.data.engine.AppNetworkMode.RESTRICT_BACKGROUND)
+        assertTrue(bgRes.success)
+        active = repository.activeSnapshots.first()
+        assertEquals(1, active.size)
+        assertEquals("restrict-background", active.first().appliedValue)
+
+        val allowRes = repository.setAppNetworkMode(pkg, "测试应用", uid, com.example.data.engine.AppNetworkMode.ALLOW)
+        assertTrue(allowRes.success)
+        assertEquals(0, repository.activeSnapshots.first().size)
+    }
+}

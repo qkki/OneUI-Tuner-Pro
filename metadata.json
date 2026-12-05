@@ -1,0 +1,6 @@
+{
+  "name": "三星净化",
+  "description": "面向国行三星 One UI 8.5+ 的免 Root 系统调校与可逆还原工具，支持系统设置隐藏/微调、后台活动管控、预装与广告组件停用及运营商遥测检测。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

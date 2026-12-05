@@ -1,0 +1,2 @@
+-keep class com.example.shizuku.TunerShellService { *; }
+-keep interface com.example.shizuku.ITunerShellService { *; }

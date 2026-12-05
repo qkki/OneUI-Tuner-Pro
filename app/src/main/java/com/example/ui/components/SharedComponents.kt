@@ -1,0 +1,141 @@
+package com.example.ui.components
+
+import android.content.*
+import android.net.Uri
+import android.provider.Settings
+import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.engine.OperationActionOutcome
+import com.example.data.local.ThemeModePreference
+import com.example.shizuku.ShizukuBridge
+
+fun copyTextToClipboard(context: Context, label: String, text: String) {
+    (context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)?.setPrimaryClip(ClipData.newPlainText(label, text))
+    Toast.makeText(context, "已复制：$label", Toast.LENGTH_SHORT).show()
+}
+fun openAppDetailsSettings(context: Context, pkg: String) = runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", pkg, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+fun openWriteSettingsPermission(context: Context) = runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.fromParts("package", context.packageName, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+fun openDeveloperOptions(context: Context) { runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } } }
+fun openShizukuApp(context: Context) {
+    val i = context.packageManager.getLaunchIntentForPackage(ShizukuBridge.SHIZUKU_PACKAGE)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    if (i != null) runCatching { context.startActivity(i) }.onFailure { Toast.makeText(context, "无法启动 Shizuku 应用", Toast.LENGTH_SHORT).show() }
+    else Toast.makeText(context, "本机未检测到 Shizuku，请先安装后再打开", Toast.LENGTH_SHORT).show()
+}
+fun openSamsungSmartManager(context: Context) {
+    val pm = context.packageManager
+    val list = buildList {
+        add(Intent("com.samsung.android.sm.ACTION_DASHBOARD")); add(Intent("com.samsung.android.sm.ACTION_OPEN_SMART_MANAGER"))
+        listOf("com.samsung.android.lool" to "com.samsung.android.sm.ui.cstyleboard.SmartManagerDashBoardActivity", "com.samsung.android.lool" to "com.samsung.android.sm.ui.SmartManagerMainActivity",
+            "com.samsung.android.lool" to "com.samsung.android.sm.score.ui.ScoreBoardActivity", "com.samsung.android.sm_cn" to "com.samsung.android.sm.ui.cstyleboard.SmartManagerDashBoardActivity",
+            "com.samsung.android.sm_cn" to "com.samsung.android.sm.ui.SmartManagerMainActivity", "com.android.settings" to "com.android.settings.Settings\$DeviceCareSettingsActivity"
+        ).forEach { (p, c) -> add(Intent().setComponent(ComponentName(p, c))) }
+        pm.getLaunchIntentForPackage("com.samsung.android.lool")?.let(::add); pm.getLaunchIntentForPackage("com.samsung.android.sm_cn")?.let(::add)
+    }
+    for (i in list) { i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); if (runCatching { context.startActivity(i); true }.getOrDefault(false)) return }
+    Toast.makeText(context, "系统未暴露智能管理器直达入口（或主包已停用），已为您跳转系统设置", Toast.LENGTH_LONG).show()
+    runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+}
+
+@Composable
+fun TunerBadge(text: String, accent: Color, modifier: Modifier = Modifier) =
+    Surface(modifier, shape = RoundedCornerShape(8.dp), color = accent.copy(alpha = 0.14f)) { Text(text, style = MaterialTheme.typography.labelSmall, color = accent, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) }
+
+@Composable
+fun TunerCard(highlighted: Boolean = false, accentOverride: Color? = null, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val border = accentOverride ?: if (highlighted) MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, border)) { Column(Modifier.padding(14.dp), content = content) }
+}
+
+@Composable
+fun EmptyPlaceholderBox(title: String, subtitle: String) = Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+    Icon(Icons.Rounded.Apps, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(48.dp))
+    Spacer(Modifier.height(12.dp)); Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+    Spacer(Modifier.height(4.dp)); Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+private fun ThemeModePreference.iconAndShort() = when (this) { ThemeModePreference.SYSTEM -> Icons.Rounded.SettingsSuggest to "跟随"; ThemeModePreference.DARK -> Icons.Rounded.DarkMode to "深色"; ThemeModePreference.LIGHT -> Icons.Rounded.LightMode to "浅色" }
+
+@Composable
+fun TunerTopBarHeader(title: String, subtitle: String, themeMode: ThemeModePreference, onSelectThemeMode: (ThemeModePreference) -> Unit, modifier: Modifier = Modifier) {
+    var open by remember { mutableStateOf(false) }
+    val grad = Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f), MaterialTheme.colorScheme.surface))
+    val (mIcon, mShort) = themeMode.iconAndShort()
+    Surface(modifier.fillMaxWidth(), color = Color.Transparent) {
+        Row(Modifier.fillMaxWidth().background(grad).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Shield, "三星净化徽标", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp)) }
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Box {
+                Surface(onClick = { open = true }, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)), modifier = Modifier.testTag("theme_cycle_button")) {
+                    Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(mIcon, "界面主题：${themeMode.labelZh}", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp)); Text(mShort, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    ThemeModePreference.entries.forEach { o ->
+                        DropdownMenuItem({ Text(o.labelZh) }, { onSelectThemeMode(o); open = false }, leadingIcon = { Icon(o.iconAndShort().first, null) },
+                            trailingIcon = if (themeMode == o) ({ Icon(Icons.Rounded.Check, "已选中", tint = MaterialTheme.colorScheme.primary) }) else null, modifier = Modifier.testTag("theme_option_${o.name.lowercase()}"))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun OutcomeBannerCard(outcome: OperationActionOutcome?, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    val ctx = LocalContext.current
+    AnimatedVisibility(visible = outcome != null, modifier = modifier) {
+        outcome?.let { item ->
+            val accent = if (item.success) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error
+            Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), shape = RoundedCornerShape(16.dp), color = if (item.success) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer, border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))) {
+                Column(Modifier.padding(12.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(if (item.success) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber, null, tint = accent, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp)); Text(item.messageZh, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                        IconButton(onDismiss, Modifier.size(32.dp)) { Icon(Icons.Rounded.Close, "关闭提示", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp)) }
+                    }
+                    item.adbCommandPreview?.takeIf { it.isNotBlank() }?.let { cmd ->
+                        Spacer(Modifier.height(6.dp))
+                        Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f), onClick = { copyTextToClipboard(ctx, "ADB 指令", cmd) }) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(cmd, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.width(8.dp)); Icon(Icons.Rounded.ContentCopy, "复制指令", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun UndoScriptExportDialog(scriptText: String?, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    if (scriptText != null) AlertDialog(
+        onDismissRequest = onDismiss, title = { Text("ADB / Shell 可逆还原脚本") },
+        text = { Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) { Text(scriptText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.verticalScroll(rememberScrollState()).padding(12.dp)) } },
+        confirmButton = { Button({ copyTextToClipboard(ctx, "可逆还原脚本", scriptText) }) { Text("复制完整脚本") } },
+        dismissButton = { TextButton(onDismiss) { Text("关闭") } }
+    )
+}

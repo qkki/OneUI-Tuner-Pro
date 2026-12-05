@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Optional user-granted Settings.System write access for rootless system tuning -->
+    <uses-permission
+        android:name="android.permission.WRITE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+
+    <!-- Targeted package visibility without requesting broad QUERY_ALL_PACKAGES -->
+    <queries>
+        <!-- Discover user & launcher apps for background activity management -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+
+        <!-- Shizuku rootless ADB privilege bridge -->
+        <package android:name="moe.shizuku.privileged.api" />
+
+        <!-- Chinese One UI 8.5+ Pre-installed Apps & Advertising/Push Components -->
+        <package android:name="com.samsung.android.app.tips" />
+        <package android:name="com.samsung.android.game.gamehome" />
+        <package android:name="com.samsung.android.bixby.agent" />
+        <package android:name="com.samsung.android.bixby.wakeup" />
+        <package android:name="com.samsung.android.bixbyvision.framework" />
+        <package android:name="com.samsung.android.visionintelligence" />
+        <package android:name="com.samsung.android.app.spage" />
+        <package android:name="com.samsung.android.spay" />
+        <package android:name="com.sec.android.app.samsungapps" />
+        <package android:name="com.samsung.android.app.sbrowser" />
+        <package android:name="com.samsung.android.mobileservice" />
+        <package android:name="com.samsung.android.themestore" />
+        <package android:name="com.samsung.android.ardrawing" />
+        <package android:name="com.samsung.android.app.dressroom" />
+        <package android:name="com.samsung.android.rubin.app" />
+        <package android:name="com.samsung.android.smartsuggestions" />
+        <package android:name="com.samsung.android.push" />
+        <package android:name="com.samsung.android.ads.adservices" />
+        <package android:name="com.samsung.android.forest" />
+        <package android:name="com.samsung.android.app.watchmanagerstub" />
+        <package android:name="com.samsung.android.kidsinstaller" />
+        <package android:name="com.samsung.android.app.omcagent" />
+        <package android:name="com.samsung.android.mapsagent" />
+        <package android:name="com.baidu.searchbox.samsung" />
+        <package android:name="com.sohu.inputmethod.sogou.samsung" />
+        <package android:name="com.sina.weibo" />
+        <package android:name="com.ss.android.ugc.aweme" />
+        <package android:name="com.tencent.mm" />
+        <package android:name="com.eg.android.AlipayGphone" />
+        <package android:name="com.baidu.android.pushservice" />
+        <package android:name="com.bytedance.sdk.openadsdk" />
+        <package android:name="com.qq.e.ads" />
+        <package android:name="com.baidu.mobads" />
+
+        <!-- Chinese Carrier & System Telemetry / Diagnostic Components -->
+        <package android:name="com.sec.android.diagmonagent" />
+        <package android:name="com.samsung.android.dqagent" />
+        <package android:name="com.samsung.android.sdm.config" />
+        <package android:name="com.wssyncmldm" />
+        <package android:name="com.sec.android.soagent" />
+        <package android:name="com.samsung.android.cidmanager" />
+        <package android:name="com.samsung.android.beaconmanager" />
+        <package android:name="com.samsung.android.ipsgeofence" />
+        <package android:name="com.samsung.android.scloud" />
+        <package android:name="com.samsung.android.mdx" />
+        <package android:name="com.samsung.android.lool" />
+        <package android:name="com.samsung.android.sm_cn" />
+        <package android:name="com.samsung.android.sm.devicesecurity" />
+        <package android:name="com.samsung.android.sm.policy" />
+        <package android:name="com.samsung.android.sm.cn" />
+        <intent>
+            <action android:name="com.samsung.android.sm.ACTION_DASHBOARD" />
+        </intent>
+        <intent>
+            <action android:name="com.samsung.android.sm.ACTION_OPEN_SMART_MANAGER" />
+        </intent>
+        <package android:name="com.chinamobile.mcloud" />
+        <package android:name="com.cmcc.mid.softsim" />
+        <package android:name="com.cmcc.ccs" />
+        <package android:name="com.chinamobile.cmcc" />
+        <package android:name="com.chinaunicom.wo" />
+        <package android:name="com.sinovatech.unicom.ui" />
+        <package android:name="com.chinatelecom.bestpayclient" />
+        <package android:name="com.ct.client" />
+        <package android:name="com.chinatelecom.esim" />
+
+        <!-- Carrier Anti-Fraud & SystemHelper Plugins -->
+        <package android:name="com.android.systemhelper" />
+        <package android:name="com.samsung.android.systemhelper" />
+        <package android:name="com.sec.android.systemhelper" />
+        <package android:name="com.cmcc.systemhelper" />
+        <package android:name="com.chinaunicom.systemhelper" />
+        <package android:name="com.chinatelecom.systemhelper" />
+        <package android:name="com.samsung.android.antifraud" />
+        <package android:name="com.sec.android.antifraud" />
+        <package android:name="com.android.antifraud" />
+    </queries>
+
+    <application
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.MyApplication">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.MyApplication">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+    </application>
+
+</manifest>

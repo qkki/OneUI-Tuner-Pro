@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">三星净化</string>
+    <string name="app_subtitle">One UI 8.5+ 国行免 Root 可逆调校台</string>
+    <string name="nav_overview">总览</string>
+    <string name="nav_settings">系统微调</string>
+    <string name="nav_background">后台管控</string>
+    <string name="nav_components">预装与遥测</string>
+    <string name="nav_history">可逆还原</string>
+    <string name="action_undo_all">一键全部还原</string>
+    <string name="action_refresh_scan">重新扫描本机</string>
+    <string name="action_shizuku_guide">免Root向导</string>
+    <string name="empty_history_title">暂无调校快照记录</string>
+    <string name="empty_history_desc">每次修改系统设置、限制后台或停用预装/遥测组件，都会在此生成带原值的可逆快照。</string>
+</resources>
