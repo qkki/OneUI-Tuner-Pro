@@ -24,26 +24,39 @@ jobs:
 
       - name: Generate debug keystore
         run: |
-          keytool -genkeypair -v \
-            -keystore debug.keystore \
-            -alias androiddebugkey \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -storepass android \
-            -keypass android \
-            -dname "CN=Android Debug,O=Android,C=US"
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -alias androiddebugkey \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass android \
+              -keypass android \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
 
       - name: Build Debug APK
         run: chmod +x ./gradlew && ./gradlew assembleDebug --stacktrace
 
+      - name: Generate Release Notes
+        id: notes
+        run: |
+          COMMIT_MSG=$(git log -1 --pretty=%B | sed '/^[[:space:]]*$/d')
+          SHORT_SHA=$(git rev-parse --short HEAD)
+          {
+            echo "body<<EOF"
+            echo "### 本次更新内容 (${SHORT_SHA})"
+            echo "${COMMIT_MSG}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Upload to Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: latest
-          name: 三星净化 (最新版)
-          generate_release_notes: true
+          tag_name: build-${{ github.run_number }}
+          name: 三星净化 Build #${{ github.run_number }}
+          body: ${{ steps.notes.outputs.body }}
           files: app/build/outputs/apk/debug/*.apk
-          overwrite: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
