@@ -8,8 +8,7 @@ import com.example.BuildConfig
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.*
-import rikka.shizuku.Shizuku
-import rikka.shizuku.ShizukuProvider
+import rikka.shizuku.*
 import java.io.BufferedReader
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
@@ -23,14 +22,7 @@ class TunerShellService : ITunerShellService.Stub() {
     override fun exec(command: String): String = try {
         val p = ProcessBuilder("sh", "-c", command).redirectErrorStream(false).start()
         val timedOut = AtomicBoolean(false)
-        val watchdog = Thread {
-            try {
-                Thread.sleep(12_000L)
-                timedOut.set(true)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) p.destroyForcibly() else p.destroy()
-            } catch (_: InterruptedException) {
-            }
-        }.apply { isDaemon = true; start() }
+        val watchdog = Thread { runCatching { Thread.sleep(12_000L); timedOut.set(true); if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) p.destroyForcibly() else p.destroy() } }.apply { isDaemon = true; start() }
         var err = ""
         val errReader = Thread { err = runCatching { p.errorStream.bufferedReader().use(BufferedReader::readText) }.getOrDefault("") }.apply { start() }
         val out = runCatching { p.inputStream.bufferedReader().use(BufferedReader::readText) }.getOrDefault("")
@@ -82,42 +74,22 @@ class ShizukuBridge(private val context: Context) {
     suspend fun executeShell(command: String): ShellExecutionResult = withContext(Dispatchers.IO) {
         val svc = getOrBind() ?: return@withContext ShellExecutionResult(-1, "", "Shizuku 服务未授权或未运行")
         runCatching {
-            val raw = svc.exec(command); val nl = raw.indexOf('\n')
-            if (nl < 0) return@runCatching ShellExecutionResult(-1, "", raw)
+            val raw = svc.exec(command); val nl = raw.indexOf('\n'); if (nl < 0) return@runCatching ShellExecutionResult(-1, "", raw)
             val payload = raw.substring(nl + 1); val sep = payload.indexOf('\u0000')
             ShellExecutionResult(raw.substring(0, nl).trim().toIntOrNull() ?: -1, (if (sep >= 0) payload.substring(0, sep) else payload).trim(), (if (sep >= 0) payload.substring(sep + 1) else "").trim())
         }.getOrElse { boundService = null; ShellExecutionResult(-1, "", it.message ?: "IPC 调用异常") }
     }
 
     suspend fun executeShellBatch(commands: List<String>): List<ShellExecutionResult> = withContext(Dispatchers.IO) {
-        if (commands.isEmpty()) return@withContext emptyList()
-        if (commands.size == 1) return@withContext listOf(executeShell(commands.first()))
+        if (commands.size <= 1) return@withContext if (commands.isEmpty()) emptyList() else listOf(executeShell(commands.first()))
         val results = MutableList(commands.size) { ShellExecutionResult(-1, "", "未执行") }
         var offset = 0
         for (chunk in commands.chunked(25)) {
             val marker = "__SHB_${System.nanoTime()}__"
-            val script = buildString {
-                chunk.forEachIndexed { idx, cmd ->
-                    append("{ ").append(cmd).append(" ; } >/dev/null 2>&1\n")
-                    append("echo \"").append(marker).append(':').append(idx).append(":$?\"\n")
-                }
-            }
+            val script = buildString { chunk.forEachIndexed { idx, cmd -> append("{ ").append(cmd).append(" ; } >/dev/null 2>&1\necho \"").append(marker).append(':').append(idx).append(":$?\"\n") } }
             val res = executeShell(script)
-            val parsed = HashMap<Int, Int>(chunk.size)
-            res.stdout.lineSequence().forEach { line ->
-                if (line.startsWith(marker)) {
-                    val parts = line.split(':')
-                    if (parts.size == 3) {
-                        val idx = parts[1].toIntOrNull()
-                        val code = parts[2].toIntOrNull()
-                        if (idx != null && code != null) parsed[idx] = code
-                    }
-                }
-            }
-            for (idx in chunk.indices) {
-                val code = parsed[idx] ?: if (res.isSuccess) 0 else res.exitCode
-                results[offset + idx] = ShellExecutionResult(code, "", if (code == 0) "" else res.stderr)
-            }
+            val parsed = res.stdout.lineSequence().filter { it.startsWith(marker) }.mapNotNull { l -> l.split(':').takeIf { it.size == 3 }?.let { p -> p[1].toIntOrNull()?.let { i -> p[2].toIntOrNull()?.let { c -> i to c } } } }.toMap()
+            for (idx in chunk.indices) { val code = parsed[idx] ?: if (res.isSuccess) 0 else res.exitCode; results[offset + idx] = ShellExecutionResult(code, "", if (code == 0) "" else res.stderr) }
             offset += chunk.size
         }
         results

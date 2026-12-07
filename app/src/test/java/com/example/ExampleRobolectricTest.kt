@@ -195,4 +195,76 @@ class ExampleRobolectricTest {
         assertTrue(allowRes.success)
         assertEquals(0, repository.activeSnapshots.first().size)
     }
+
+    @Test
+    fun `one ui 85 battery percentage dual-writes primary and companion keys cleanly`() = runTest {
+        val batteryDef = OneUiCatalog.systemSettings.first { it.id == "battery_percentage" }
+        assertEquals("display_battery_percentage", batteryDef.key)
+        assertEquals("status_bar_show_battery_percent", batteryDef.companionKey)
+
+        android.provider.Settings.System.putString(context.contentResolver, "status_bar_show_battery_percent", "0")
+        val inspector = DeviceInspector(context)
+        val initial = inspector.inspectSystemSettings(emptyMap()).first { it.definition.id == "battery_percentage" }
+        assertEquals("0", initial.currentValue)
+
+        val res = repository.applySystemSetting(batteryDef, "0")
+        assertTrue(res.success)
+        val cmd = res.adbCommandPreview.orEmpty()
+        assertTrue(cmd.contains("settings put system display_battery_percentage 0"))
+        assertTrue(cmd.contains("settings put system status_bar_show_battery_percent 0"))
+
+        assertTrue(repository.undoAllApplied().success)
+        assertEquals(0, repository.activeSnapshots.first().size)
+    }
+
+    @Test
+    fun `deep power saving creates reversible snapshots for settings and draining apps`() = runTest {
+        val apps = listOf(
+            com.example.data.engine.ManagedAppState(
+                packageName = "com.example.heavy",
+                appName = "高耗电示例",
+                uid = 10456,
+                isSystemApp = false,
+                isStopped = false,
+                isRunningProcess = true,
+                isIgnoringBatteryOptimization = true,
+                hasInternetPermission = true,
+                isBackgroundRestrictedByTuner = false
+            )
+        )
+        val outcome = repository.enableDeepPowerSaving(apps)
+        assertTrue(outcome.success)
+        val active = repository.activeSnapshots.first()
+        assertTrue(active.any { it.operationKey == "setting:global:cached_apps_freezer" })
+        assertTrue(active.any { it.operationKey == "bg:com.example.heavy" })
+
+        assertTrue(repository.undoAllApplied().success)
+        assertEquals(0, repository.activeSnapshots.first().size)
+    }
+
+    @Test
+    fun `shake ad quotes dollar components, includes force-stop, and survives restore plus re-disable`() = runTest {
+        val app = DetectedShakeAdAppState(
+            packageName = "com.example.shake",
+            appName = "摇一摇测试",
+            riskTier = ShakeAdRiskTier.HIGH,
+            detectedSdks = listOf("穿山甲广告 SDK"),
+            detectedSensorPermissions = listOf("HIGH_SAMPLING_RATE_SENSORS"),
+            matchedAdComponents = listOf("com.bytedance.sdk.openadsdk.stub.activity.Stub\$InnerActivity"),
+            isDisabledByTuner = false
+        )
+        val first = repository.disableShakeAdBehavior(app)
+        assertTrue(first.success)
+        val preview = first.adbCommandPreview.orEmpty()
+        assertTrue(preview.contains("'com.example.shake/com.bytedance.sdk.openadsdk.stub.activity.Stub\$InnerActivity'"))
+        assertTrue(preview.contains("am force-stop com.example.shake"))
+
+        assertTrue(repository.restoreShakeAdBehavior(app).success)
+        assertEquals(0, repository.activeSnapshots.first().size)
+
+        val second = repository.disableShakeAdBehavior(app)
+        assertTrue(second.success)
+        assertEquals(1, repository.activeSnapshots.first().size)
+    }
 }
+

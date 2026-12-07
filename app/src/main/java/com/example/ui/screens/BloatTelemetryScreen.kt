@@ -1,9 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.*
 import androidx.compose.material.icons.rounded.*
@@ -35,17 +33,12 @@ fun BloatTelemetryScreen(
     val shake = remember(uiState.shakeAdApps, q) { uiState.shakeAdApps.filter { q.isEmpty() || it.appName.lowercase().contains(q) || it.packageName.lowercase().contains(q) || it.detectedSdks.any { s -> s.lowercase().contains(q) } } }
 
     Column(modifier.fillMaxSize()) {
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-            listOf(Triple(Icons.Rounded.CleaningServices, "预装 (${uiState.installedBloatCount})", "tab_bloatware_ads"), Triple(Icons.Rounded.CellTower, "遥测 (${uiState.activeTelemetryCount})", "tab_carrier_telemetry"), Triple(Icons.Rounded.ScreenRotation, "摇一摇 (${uiState.activeShakeAdRiskCount})", "tab_shake_ads"))
-                .forEachIndexed { idx, (ic, lb, tag) -> SegmentedButton(tab == idx, { tab = idx }, SegmentedButtonDefaults.itemShape(idx, 3), icon = { Icon(ic, null, Modifier.size(16.dp)) }, modifier = Modifier.testTag(tag)) { Text(lb, maxLines = 1) } }
-        }
-        OutlinedTextField(uiState.componentSearchQuery, onSearchChange, placeholder = { Text("按应用名、广告SDK、运营商或包名过滤") }, leadingIcon = { Icon(Icons.Rounded.Search, "搜索") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("component_search_input"))
+        TunerSegmentedTabs(listOf(Triple(Icons.Rounded.CleaningServices, "预装 (${uiState.installedBloatCount})", "tab_bloatware_ads"), Triple(Icons.Rounded.CellTower, "遥测 (${uiState.activeTelemetryCount})", "tab_carrier_telemetry"), Triple(Icons.Rounded.ScreenRotation, "摇一摇 (${uiState.activeShakeAdRiskCount})", "tab_shake_ads")), tab) { tab = it }
+        TunerSearchField(uiState.componentSearchQuery, onSearchChange, "按应用名、广告SDK、运营商或包名过滤", "component_search_input")
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             if (tab != 2) Row(Modifier.weight(1f).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) { Switch(onlyInst, onToggleOnlyInstalled, Modifier.testTag("only_installed_switch")); Spacer(Modifier.width(8.dp)); Text("仅显示本机已安装", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             else Text("已检测 ${shake.size} 款传感器/广告SDK应用", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f).padding(end = 8.dp))
-            FilledTonalButton(when (tab) { 0 -> onBatchDisableSafeBloat; 1 -> onBatchDisableSafeTelemetry; else -> onBatchDisableShakeAds }, Modifier.testTag("batch_disable_safe_button")) {
-                Icon(Icons.Rounded.FlashOn, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text(if (tab == 2) "一键阻断高风险" else "一键停用安全项")
-            }
+            FilledTonalButton(when (tab) { 0 -> onBatchDisableSafeBloat; 1 -> onBatchDisableSafeTelemetry; else -> onBatchDisableShakeAds }, Modifier.testTag("batch_disable_safe_button")) { TunerIconLabel(Icons.Rounded.FlashOn, if (tab == 2) "一键阻断高风险" else "一键停用安全项") }
         }
         when (tab) {
             0 -> if (bloat.isEmpty()) EmptyPlaceholderBox("未发现匹配的预装或广告组件", "可关闭“仅显示本机已安装”查看完整的国行 One UI 8.5 组件知识库")
@@ -73,7 +66,7 @@ private fun ShakeCard(app: DetectedShakeAdAppState, onDisable: () -> Unit, onRes
             TunerBadge(if (app.isDisabledByTuner) "已阻断摇一摇 · 可还原" else app.riskTier.labelZh, tierColor)
             app.detectedSdks.forEach { TunerBadge(it, MaterialTheme.colorScheme.tertiary) }; app.detectedSensorPermissions.forEach { TunerBadge(it, MaterialTheme.colorScheme.primary) }
         }
-        if (app.matchedAdComponents.isNotEmpty()) { Spacer(Modifier.height(8.dp)); Text("已定位 ${app.matchedAdComponents.size} 个开屏/摇一摇广告组件，可同时禁用传感器触发与广告组件。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (app.matchedAdComponents.isNotEmpty()) { Spacer(Modifier.height(8.dp)); Text("已定位 ${app.matchedAdComponents.size} 个开屏/摇一摇广告组件，阻断时将自动强停并禁用组件。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         Spacer(Modifier.height(10.dp)); ActBtn(app.isDisabledByTuner, "undo_shake_${app.packageName}", "disable_shake_${app.packageName}", "还原摇一摇传感器与广告组件", "禁用摇一摇广告行为 (可逆)", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.error, onRestore, onDisable)
     }
 }
@@ -105,14 +98,11 @@ private fun TelCard(item: DetectedTelemetryState, onDisable: () -> Unit, onResto
     }
 }
 
-@Composable
-private fun CompHeader(title: String, pkg: String, desc: String, onCopy: () -> Unit) = Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+@Composable private fun CompHeader(title: String, pkg: String, desc: String, onCopy: () -> Unit) = Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
     Column(Modifier.weight(1f)) { Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis); Text(pkg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
     IconButton(onCopy) { Icon(Icons.Rounded.ContentCopy, desc, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp)) }
 }
 
-@Composable
-private fun ActBtn(ctrl: Boolean, undoTag: String, actTag: String, undoLbl: String, actLbl: String, c: Color, tc: Color, onR: () -> Unit, onD: () -> Unit) {
-    if (ctrl) OutlinedButton(onR, Modifier.fillMaxWidth().testTag(undoTag)) { Icon(Icons.AutoMirrored.Rounded.Undo, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text(undoLbl) }
-    else Button(onD, colors = ButtonDefaults.buttonColors(c, tc), modifier = Modifier.fillMaxWidth().testTag(actTag)) { Icon(Icons.Rounded.Block, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text(actLbl) }
-}
+@Composable private fun ActBtn(ctrl: Boolean, undoTag: String, actTag: String, undoLbl: String, actLbl: String, c: Color, tc: Color, onR: () -> Unit, onD: () -> Unit) =
+    if (ctrl) OutlinedButton(onR, Modifier.fillMaxWidth().testTag(undoTag)) { TunerIconLabel(Icons.AutoMirrored.Rounded.Undo, undoLbl) }
+    else Button(onD, colors = ButtonDefaults.buttonColors(c, tc), modifier = Modifier.fillMaxWidth().testTag(actTag)) { TunerIconLabel(Icons.Rounded.Block, actLbl) }

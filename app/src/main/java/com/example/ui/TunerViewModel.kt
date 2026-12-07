@@ -1,8 +1,7 @@
 package com.example.ui
 
 import android.app.Application
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.*
 import com.example.data.engine.*
 import com.example.data.local.*
 import com.example.data.registry.*
@@ -30,34 +29,19 @@ data class TunerUiState(
 )
 
 class TunerViewModel(application: Application) : AndroidViewModel(application) {
-    private val dao = AppDatabase.getInstance(application).operationSnapshotDao()
-    private val shizukuBridge = ShizukuBridge(application)
-    private val inspector = DeviceInspector(application)
-    private val repository = TunerRepository(application, dao, shizukuBridge, inspector)
-    private val prefsRepository = TunerPreferencesRepository(application)
-    private val _uiState = MutableStateFlow(TunerUiState())
-    val uiState: StateFlow<TunerUiState> = _uiState.asStateFlow()
+    private val repository = TunerRepository(application, AppDatabase.getInstance(application).operationSnapshotDao(), ShizukuBridge(application), DeviceInspector(application))
+    private val shizukuBridge = repository.shizukuBridge; private val prefsRepository = TunerPreferencesRepository(application)
+    private val _uiState = MutableStateFlow(TunerUiState()); val uiState: StateFlow<TunerUiState> = _uiState.asStateFlow()
     private var lastShizukuScanned = false
 
     init {
         shizukuBridge.register()
-        val initStatus = shizukuBridge.refreshStatus()
-        if (initStatus == ShizukuStatus.READY) _uiState.update { it.copy(shizukuStatus = initStatus, launchGateState = LaunchGateState.READY) }
-        else if (initStatus == ShizukuStatus.NOT_INSTALLED) _uiState.update { it.copy(shizukuStatus = initStatus, launchGateState = LaunchGateState.SETUP_REQUIRED) }
-        else viewModelScope.launch {
-            delay(120L)
-            if (_uiState.value.launchGateState == LaunchGateState.CHECKING) {
-                val st = shizukuBridge.refreshStatus()
-                _uiState.update { it.copy(shizukuStatus = st, launchGateState = if (st == ShizukuStatus.READY) LaunchGateState.READY else LaunchGateState.SETUP_REQUIRED) }
-            }
+        when (val initStatus = shizukuBridge.refreshStatus()) {
+            ShizukuStatus.READY -> _uiState.update { it.copy(shizukuStatus = initStatus, launchGateState = LaunchGateState.READY) }
+            ShizukuStatus.NOT_INSTALLED -> _uiState.update { it.copy(shizukuStatus = initStatus, launchGateState = LaunchGateState.SETUP_REQUIRED) }
+            else -> viewModelScope.launch { delay(120L); if (_uiState.value.launchGateState == LaunchGateState.CHECKING) syncShizukuStatus(shizukuBridge.refreshStatus(), allowChecking = false) }
         }
-        viewModelScope.launch {
-            shizukuBridge.status.collectLatest { st ->
-                val ready = st == ShizukuStatus.READY
-                _uiState.update { it.copy(shizukuStatus = st, launchGateState = when { ready -> LaunchGateState.READY; it.launchGateState == LaunchGateState.CHECKING -> LaunchGateState.CHECKING; else -> LaunchGateState.SETUP_REQUIRED }) }
-                if (ready && !lastShizukuScanned) { lastShizukuScanned = true; refreshInspection(_uiState.value.allSnapshots, true) }
-            }
-        }
+        viewModelScope.launch { shizukuBridge.status.collectLatest { syncShizukuStatus(it) } }
         viewModelScope.launch { prefsRepository.preferences.collectLatest { p -> _uiState.update { it.copy(preferences = p) } } }
         viewModelScope.launch {
             repository.allSnapshots.collectLatest { snaps ->
@@ -68,60 +52,37 @@ class TunerViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() { super.onCleared(); shizukuBridge.unregister() }
-
-    fun onResumeRefresh() {
-        viewModelScope.launch {
-            val st = shizukuBridge.refreshStatus(); val ready = st == ShizukuStatus.READY
-            _uiState.update { it.copy(shizukuStatus = st, launchGateState = when { ready -> LaunchGateState.READY; it.launchGateState == LaunchGateState.CHECKING -> LaunchGateState.CHECKING; else -> LaunchGateState.SETUP_REQUIRED }) }
-            if (ready && !lastShizukuScanned) { lastShizukuScanned = true; refreshInspection(_uiState.value.allSnapshots, true) }
-        }
+    private suspend fun syncShizukuStatus(st: ShizukuStatus, allowChecking: Boolean = true) {
+        val ready = st == ShizukuStatus.READY
+        _uiState.update { it.copy(shizukuStatus = st, launchGateState = when { ready -> LaunchGateState.READY; allowChecking && it.launchGateState == LaunchGateState.CHECKING -> LaunchGateState.CHECKING; else -> LaunchGateState.SETUP_REQUIRED }) }
+        if (ready && !lastShizukuScanned) { lastShizukuScanned = true; refreshInspection(_uiState.value.allSnapshots, true) }
     }
 
-    fun recheckEnvironment() = viewModelScope.launch {
-        _uiState.update { it.copy(isScanning = true) }
-        val st = shizukuBridge.refreshStatus(); val ready = st == ShizukuStatus.READY
-        _uiState.update { it.copy(shizukuStatus = st, launchGateState = if (ready) LaunchGateState.READY else LaunchGateState.SETUP_REQUIRED, isScanning = ready) }
-        if (ready) { lastShizukuScanned = true; refreshInspection(_uiState.value.allSnapshots, true) }
-    }
-
+    fun onResumeRefresh() = viewModelScope.launch { syncShizukuStatus(shizukuBridge.refreshStatus()) }
+    fun recheckEnvironment() = viewModelScope.launch { _uiState.update { it.copy(isScanning = true) }; val st = shizukuBridge.refreshStatus(); val ready = st == ShizukuStatus.READY; _uiState.update { it.copy(shizukuStatus = st, launchGateState = if (ready) LaunchGateState.READY else LaunchGateState.SETUP_REQUIRED, isScanning = ready) }; if (ready) { lastShizukuScanned = true; refreshInspection(_uiState.value.allSnapshots, true) } }
     fun continueOfflinePreview() { _uiState.update { it.copy(bypassedGate = true) } }
 
     fun refreshAll(userInitiated: Boolean = true) = viewModelScope.launch {
-        _uiState.update { it.copy(isScanning = true) }
-        lastShizukuScanned = shizukuBridge.refreshStatus() == ShizukuStatus.READY
+        _uiState.update { it.copy(isScanning = true) }; lastShizukuScanned = shizukuBridge.refreshStatus() == ShizukuStatus.READY
         refreshInspection(_uiState.value.allSnapshots, true)
         if (userInitiated) {
             val st = _uiState.value
-            val msg = if (st.preExistingModifiedCount > 0) "本机扫描完成：发现 ${st.preExistingModifiedCount} 项重装前或系统内已修改的生效调校，支持直接还原或接管进账本"
-            else "本机扫描完成：已探测 ${st.managedApps.size} 款应用、${st.systemSettings.size} 项系统参数及遥测/摇一摇特征"
+            val msg = if (st.preExistingModifiedCount > 0) "本机扫描完成：发现 ${st.preExistingModifiedCount} 项重装前或系统内已修改的生效调校，支持直接还原或接管进账本" else "本机扫描完成：已探测 ${st.managedApps.size} 款应用、${st.systemSettings.size} 项系统参数及遥测/摇一摇特征"
             _uiState.update { it.copy(isScanning = false, lastScanAtMillis = System.currentTimeMillis(), latestOutcome = OperationActionOutcome(true, msg, execMode())) }
         }
     }
 
     private suspend fun refreshInspection(snapshots: List<OperationSnapshotEntity>, forceRescan: Boolean) {
         val active = snapshots.filter { it.status == OperationStatus.APPLIED }
-        val netModes = active.filter { it.operationKey.startsWith("net:") && it.operationKey != "net:global_data_saver" }
-            .associate { it.operationKey.removePrefix("net:") to if (it.appliedValue == "block-all") AppNetworkMode.BLOCK_ALL else AppNetworkMode.RESTRICT_BACKGROUND }
-        val b = inspector.inspectAllFast(active.associate { it.operationKey to it.id }, shizukuBridge, forceRescan, netModes)
+        val netModes = active.filter { it.operationKey.startsWith("net:") && it.operationKey != "net:global_data_saver" }.associate { it.operationKey.removePrefix("net:") to if (it.appliedValue == "block-all") AppNetworkMode.BLOCK_ALL else AppNetworkMode.RESTRICT_BACKGROUND }
+        val b = repository.inspector.inspectAllFast(active.associate { it.operationKey to it.id }, shizukuBridge, forceRescan, netModes)
         _uiState.update { cur ->
-            val pre = b.settings.count { it.isDifferentFromDefault && !it.isModifiedByUser } + b.smartManager.count { it.isModifiedOutsideDb } +
-                b.bloat.count { it.isInstalled && !it.isEnabled && it.appliedSnapshotId == null } + b.telemetry.count { it.isInstalled && !it.isEnabled && it.appliedSnapshotId == null } +
-                b.shakeAds.count { it.isDisabledByTuner && it.appliedSnapshotId == null } + b.apps.count { it.isBackgroundRestrictedByTuner && it.appliedSnapshotId == null } +
-                b.apps.count { it.isClipboardRestrictedByTuner && it.clipboardSnapshotId == null } + b.apps.count { it.isNetworkRestrictedByTuner && it.networkSnapshotId == null }
-            cur.copy(deviceProfile = b.profile, systemSettings = b.settings, smartManagerFeatures = b.smartManager, managedApps = b.apps, bloatwareItems = b.bloat,
-                telemetryItems = b.telemetry, shakeAdApps = b.shakeAds, installedBloatCount = b.bloat.count { it.isInstalled && it.isEnabled },
-                activeTelemetryCount = b.telemetry.count { it.isInstalled && it.isEnabled }, activeShakeAdRiskCount = b.shakeAds.count { !it.isDisabledByTuner && it.riskTier != ShakeAdRiskTier.LOW },
-                restrictedClipboardCount = b.apps.count { it.isClipboardRestrictedByTuner }, restrictedNetworkCount = b.apps.count { it.isNetworkRestrictedByTuner },
-                preExistingModifiedCount = pre, isScanning = false, lastScanAtMillis = System.currentTimeMillis())
+            val pre = b.settings.count { it.isDifferentFromDefault && !it.isModifiedByUser } + b.smartManager.count { it.isModifiedOutsideDb } + b.bloat.count { it.isInstalled && !it.isEnabled && it.appliedSnapshotId == null } + b.telemetry.count { it.isInstalled && !it.isEnabled && it.appliedSnapshotId == null } + b.shakeAds.count { it.isDisabledByTuner && it.appliedSnapshotId == null } + b.apps.count { it.isBackgroundRestrictedByTuner && it.appliedSnapshotId == null } + b.apps.count { it.isClipboardRestrictedByTuner && it.clipboardSnapshotId == null } + b.apps.count { it.isNetworkRestrictedByTuner && it.networkSnapshotId == null }
+            cur.copy(deviceProfile = b.profile, systemSettings = b.settings, smartManagerFeatures = b.smartManager, managedApps = b.apps, bloatwareItems = b.bloat, telemetryItems = b.telemetry, shakeAdApps = b.shakeAds, installedBloatCount = b.bloat.count { it.isInstalled && it.isEnabled }, activeTelemetryCount = b.telemetry.count { it.isInstalled && it.isEnabled }, activeShakeAdRiskCount = b.shakeAds.count { !it.isDisabledByTuner && it.riskTier != ShakeAdRiskTier.LOW }, restrictedClipboardCount = b.apps.count { it.isClipboardRestrictedByTuner }, restrictedNetworkCount = b.apps.count { it.isNetworkRestrictedByTuner }, preExistingModifiedCount = pre, isScanning = false, lastScanAtMillis = System.currentTimeMillis())
         }
     }
 
-    private fun runAct(rebind: Boolean = false, block: suspend () -> OperationActionOutcome) = viewModelScope.launch {
-        _uiState.update { it.copy(isBusy = true) }
-        val out = block(); _uiState.update { it.copy(isBusy = false, latestOutcome = out) }
-        if (rebind) refreshInspection(_uiState.value.allSnapshots, false)
-    }
-
+    private fun runAct(rebind: Boolean = false, block: suspend () -> OperationActionOutcome) = viewModelScope.launch { _uiState.update { it.copy(isBusy = true) }; val out = block(); _uiState.update { it.copy(isBusy = false, latestOutcome = out) }; if (rebind) refreshInspection(_uiState.value.allSnapshots, false) }
     fun applySystemSetting(d: SystemSettingDefinition, v: String) = runAct { repository.applySystemSetting(d, v) }
     fun restoreSettingDefault(d: SystemSettingDefinition) = runAct(true) { repository.restoreSystemSettingDefault(d) }
     fun toggleSmartManagerFeature(f: SmartManagerFeatureState, on: Boolean) = runAct(true) { repository.toggleSmartManagerFeature(f, on) }
@@ -129,29 +90,22 @@ class TunerViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleClipboardPermission(a: ManagedAppState, r: Boolean) = runAct(!r && a.clipboardSnapshotId == null) { repository.toggleClipboardPermission(a.packageName, a.appName, r) }
     fun setNetworkMode(a: ManagedAppState, m: AppNetworkMode) = runAct(m == AppNetworkMode.ALLOW && a.networkSnapshotId == null) { repository.setAppNetworkMode(a.packageName, a.appName, a.uid, m) }
     fun toggleGlobalDataSaver(on: Boolean) = runAct(true) { repository.toggleGlobalDataSaver(on) }
-    fun disableShakeAd(a: DetectedShakeAdAppState) = runAct { repository.disableShakeAdBehavior(a) }
+    fun disableShakeAd(a: DetectedShakeAdAppState) = runAct(true) { repository.disableShakeAdBehavior(a) }
     fun restoreShakeAd(a: DetectedShakeAdAppState) = runAct(true) { repository.restoreShakeAdBehavior(a) }
     fun forceStopApp(pkg: String, name: String) = runAct(true) { repository.forceStopApp(pkg, name) }
     fun disableBloatware(i: DetectedBloatwareState) = runAct { repository.stopAndDisableComponent(i.packageName, i.installedAppLabel ?: i.titleZh, OperationCategory.BLOATWARE_AD) }
     fun disableTelemetry(i: DetectedTelemetryState) = runAct { repository.stopAndDisableComponent(i.packageName, i.titleZh, OperationCategory.CARRIER_TELEMETRY) }
     fun restorePackageComponent(pkg: String, title: String) = runAct(true) { repository.restorePackageComponent(pkg, title) }
-    fun applyPreset(id: String) = runAct { repository.applyPreset(id) }
-    fun undoSnapshot(id: Long) = runAct { repository.undoSnapshot(id) }
-    fun redoSnapshot(id: Long) = runAct { repository.redoSnapshot(id) }
-    fun undoAllApplied() = runAct { repository.undoAllApplied() }
+    fun applyPreset(id: String) = runAct(true) { repository.applyPreset(id) }
+    fun enableDeepPowerSaving() = runAct(true) { repository.enableDeepPowerSaving(_uiState.value.managedApps) }
+    fun undoSnapshot(id: Long) = runAct(true) { repository.undoSnapshot(id) }
+    fun redoSnapshot(id: Long) = runAct(true) { repository.redoSnapshot(id) }
+    fun undoAllApplied() = runAct(true) { repository.undoAllApplied() }
     fun syncPreExistingChangesToLedger() = runAct { val s = _uiState.value; repository.syncPreExistingChangesToLedger(s.systemSettings, s.smartManagerFeatures, s.bloatwareItems, s.telemetryItems, s.shakeAdApps, s.managedApps) }
     fun batchRestrictThirdPartyClipboard() = runAct { repository.batchRestrictThirdPartyClipboard(_uiState.value.managedApps) }
-    fun batchDisableHighRiskShakeAds() = runAct { repository.batchDisableHighRiskShakeAds(_uiState.value.shakeAdApps) }
-    fun batchDisableSafeBloatware() = runAct {
-        val targets = _uiState.value.bloatwareItems.filter { it.isInstalled && it.isEnabled && it.riskLevel == ComponentRiskLevel.SAFE && it.appliedSnapshotId == null }
-            .map { Triple(it.packageName, it.installedAppLabel ?: it.titleZh, OperationCategory.BLOATWARE_AD) }
-        repository.batchDisableComponents(targets, "当前设备上没有可批量停用的安全预装/广告组件", "已批量可逆停用 %d 项安全预装与广告组件")
-    }
-    fun batchDisableSafeTelemetry() = runAct {
-        val targets = _uiState.value.telemetryItems.filter { it.isInstalled && it.isEnabled && it.riskLevel == ComponentRiskLevel.SAFE && it.appliedSnapshotId == null }
-            .map { Triple(it.packageName, it.titleZh, OperationCategory.CARRIER_TELEMETRY) }
-        repository.batchDisableComponents(targets, "未检测到处于启用状态的安全级遥测组件", "已批量停止并冻结 %d 项安全级运营商与系统遥测组件")
-    }
+    fun batchDisableHighRiskShakeAds() = runAct(true) { repository.batchDisableHighRiskShakeAds(_uiState.value.shakeAdApps) }
+    fun batchDisableSafeBloatware() = runAct { repository.batchDisableComponents(_uiState.value.bloatwareItems.filter { it.isInstalled && it.isEnabled && it.riskLevel == ComponentRiskLevel.SAFE && it.appliedSnapshotId == null }.map { Triple(it.packageName, it.installedAppLabel ?: it.titleZh, OperationCategory.BLOATWARE_AD) }, "当前设备上没有可批量停用的安全预装/广告组件", "已批量可逆停用 %d 项安全预装与广告组件") }
+    fun batchDisableSafeTelemetry() = runAct { repository.batchDisableComponents(_uiState.value.telemetryItems.filter { it.isInstalled && it.isEnabled && it.riskLevel == ComponentRiskLevel.SAFE && it.appliedSnapshotId == null }.map { Triple(it.packageName, it.titleZh, OperationCategory.CARRIER_TELEMETRY) }, "未检测到处于启用状态的安全级遥测组件", "已批量停止并冻结 %d 项安全级运营商与系统遥测组件") }
     private fun execMode() = if (_uiState.value.shizukuStatus == ShizukuStatus.READY) ExecutionMode.SHIZUKU else ExecutionMode.GUIDED_STAGE
     fun clearUndoneHistory() = viewModelScope.launch { repository.clearUndoneHistory() }
     fun exportUndoScript() = viewModelScope.launch { _uiState.update { it.copy(exportedScriptText = repository.buildUndoScriptText()) } }

@@ -2,8 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.*
@@ -26,28 +25,21 @@ fun BackgroundAppsScreen(
     onBatchRestrictClipboard: () -> Unit, onSelectNetworkMode: (ManagedAppState, AppNetworkMode) -> Unit,
     onToggleGlobalDataSaver: (Boolean) -> Unit, onForceStop: (String, String) -> Unit, modifier: Modifier = Modifier
 ) {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
-    val q = uiState.appSearchQuery.trim().lowercase()
+    var tab by rememberSaveable { mutableIntStateOf(0) }; val q = uiState.appSearchQuery.trim().lowercase()
     val apps = remember(uiState.managedApps, q, uiState.appFilter, tab) {
         uiState.managedApps.filter { a ->
-            (q.isEmpty() || a.appName.lowercase().contains(q) || a.packageName.lowercase().contains(q)) &&
-                when (uiState.appFilter) {
-                    BackgroundAppFilter.ALL -> true; BackgroundAppFilter.RUNNING -> a.isRunningProcess; BackgroundAppFilter.UNOPTIMIZED -> a.isIgnoringBatteryOptimization; BackgroundAppFilter.THIRD_PARTY -> !a.isSystemApp
-                    BackgroundAppFilter.RESTRICTED -> when (tab) { 0 -> a.isBackgroundRestrictedByTuner; 1 -> a.isClipboardRestrictedByTuner; else -> a.isNetworkRestrictedByTuner }
-                } && (tab != 2 || a.hasInternetPermission)
+            (q.isEmpty() || a.appName.lowercase().contains(q) || a.packageName.lowercase().contains(q)) && when (uiState.appFilter) {
+                BackgroundAppFilter.ALL -> true; BackgroundAppFilter.RUNNING -> a.isRunningProcess; BackgroundAppFilter.UNOPTIMIZED -> a.isIgnoringBatteryOptimization; BackgroundAppFilter.THIRD_PARTY -> !a.isSystemApp
+                BackgroundAppFilter.RESTRICTED -> when (tab) { 0 -> a.isBackgroundRestrictedByTuner; 1 -> a.isClipboardRestrictedByTuner; else -> a.isNetworkRestrictedByTuner }
+            } && (tab != 2 || a.hasInternetPermission)
         }
     }
     Column(modifier.fillMaxSize()) {
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-            listOf(Triple(Icons.Rounded.Memory, "后台管控", "tab_app_background"), Triple(Icons.Rounded.ContentPasteOff, "剪贴板 (${uiState.restrictedClipboardCount})", "tab_app_clipboard"), Triple(Icons.Rounded.WifiOff, "联网 (${uiState.restrictedNetworkCount})", "tab_app_network"))
-                .forEachIndexed { idx, (ic, lb, tag) -> SegmentedButton(tab == idx, { tab = idx }, SegmentedButtonDefaults.itemShape(idx, 3), icon = { Icon(ic, null, Modifier.size(16.dp)) }, modifier = Modifier.testTag(tag)) { Text(lb, maxLines = 1) } }
-        }
-        OutlinedTextField(uiState.appSearchQuery, onSearchQueryChange, placeholder = { Text("搜索应用名称或包名 (如 com.tencent...)") }, leadingIcon = { Icon(Icons.Rounded.Search, "搜索") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("background_search_input"))
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            BackgroundAppFilter.entries.forEach { f -> FilterChip(uiState.appFilter == f, { onSelectFilter(f) }, { Text(f.labelZh) }, modifier = Modifier.testTag("bg_filter_${f.name.lowercase()}")) }
-        }
+        TunerSegmentedTabs(listOf(Triple(Icons.Rounded.Memory, "后台管控", "tab_app_background"), Triple(Icons.Rounded.ContentPasteOff, "剪贴板 (${uiState.restrictedClipboardCount})", "tab_app_clipboard"), Triple(Icons.Rounded.WifiOff, "联网 (${uiState.restrictedNetworkCount})", "tab_app_network")), tab) { tab = it }
+        TunerSearchField(uiState.appSearchQuery, onSearchQueryChange, "搜索应用名称或包名 (如 com.tencent...)", "background_search_input", Modifier.padding(vertical = 4.dp))
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { BackgroundAppFilter.entries.forEach { f -> FilterChip(uiState.appFilter == f, { onSelectFilter(f) }, { Text(f.labelZh) }, modifier = Modifier.testTag("bg_filter_${f.name.lowercase()}")) } }
         if (tab == 1) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("禁止应用静默读取剪贴板隐私", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("禁止应用静默读取剪贴板隐私", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
             FilledTonalButton(onBatchRestrictClipboard, Modifier.testTag("batch_restrict_clipboard_button")) { Text("一键拦截第三方") }
         } else if (tab == 2) {
             val saver = uiState.deviceProfile?.isDataSaverEnabled == true
@@ -60,23 +52,15 @@ fun BackgroundAppsScreen(
         }
         if (apps.isEmpty()) EmptyPlaceholderBox("没有匹配的应用", "尝试清空搜索条件或切换筛选标签")
         else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(apps, key = { it.packageName }, contentType = { tab }) { app ->
-                when (tab) {
-                    0 -> BgCard(app, { onToggleRestrict(app, it) }, { onForceStop(app.packageName, app.appName) })
-                    1 -> ClipCard(app) { onToggleClipboard(app, it) }
-                    else -> NetCard(app) { onSelectNetworkMode(app, it) }
-                }
-            }
+            items(apps, key = { it.packageName }, contentType = { tab }) { a -> when (tab) { 0 -> BgCard(a, { onToggleRestrict(a, it) }, { onForceStop(a.packageName, a.appName) }); 1 -> ClipCard(a) { onToggleClipboard(a, it) }; else -> NetCard(a) { onSelectNetworkMode(a, it) } } }
         }
     }
 }
 
-@Composable
-private fun AppHeaderRow(title: String, sub: String, tag: String? = null, desc: String = "打开系统应用详情", onOpen: () -> Unit) =
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        Column(Modifier.weight(1f)) { Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-        IconButton(onOpen, if (tag != null) Modifier.testTag(tag) else Modifier) { Icon(Icons.AutoMirrored.Rounded.OpenInNew, desc, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-    }
+@Composable private fun AppHeaderRow(title: String, sub: String, tag: String? = null, desc: String = "打开系统应用详情", onOpen: () -> Unit) = Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+    Column(Modifier.weight(1f)) { Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+    IconButton(onOpen, if (tag != null) Modifier.testTag(tag) else Modifier) { Icon(Icons.AutoMirrored.Rounded.OpenInNew, desc, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+}
 
 @Composable
 private fun BgCard(app: ManagedAppState, onToggle: (Boolean) -> Unit, onStop: () -> Unit) {
@@ -92,9 +76,9 @@ private fun BgCard(app: ManagedAppState, onToggle: (Boolean) -> Unit, onStop: ()
         }
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (app.isBackgroundRestrictedByTuner) OutlinedButton({ onToggle(false) }, Modifier.weight(1f).testTag("unrestrict_${app.packageName}")) { Icon(Icons.AutoMirrored.Rounded.Undo, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("恢复后台允许") }
-            else Button({ onToggle(true) }, Modifier.weight(1f).testTag("restrict_${app.packageName}")) { Icon(Icons.Rounded.BatteryAlert, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("限制后台活动") }
-            FilledTonalButton(onStop, colors = ButtonDefaults.filledTonalButtonColors(MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.error), modifier = Modifier.testTag("forcestop_${app.packageName}")) { Icon(Icons.Rounded.PowerSettingsNew, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("强行停止") }
+            if (app.isBackgroundRestrictedByTuner) OutlinedButton({ onToggle(false) }, Modifier.weight(1f).testTag("unrestrict_${app.packageName}")) { TunerIconLabel(Icons.AutoMirrored.Rounded.Undo, "恢复后台允许") }
+            else Button({ onToggle(true) }, Modifier.weight(1f).testTag("restrict_${app.packageName}")) { TunerIconLabel(Icons.Rounded.BatteryAlert, "限制后台活动") }
+            FilledTonalButton(onStop, colors = ButtonDefaults.filledTonalButtonColors(MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.error), modifier = Modifier.testTag("forcestop_${app.packageName}")) { TunerIconLabel(Icons.Rounded.PowerSettingsNew, "强行停止") }
         }
     }
 }
@@ -126,12 +110,11 @@ private fun NetCard(app: ManagedAppState, onSelectMode: (AppNetworkMode) -> Unit
         }
         Spacer(Modifier.height(8.dp))
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            listOf(Triple(AppNetworkMode.ALLOW, "允许联网", "net_allow_${app.packageName}"), Triple(AppNetworkMode.RESTRICT_BACKGROUND, "限制后台", "net_bg_${app.packageName}"), Triple(AppNetworkMode.BLOCK_ALL, "完全断网", "net_block_${app.packageName}"))
-                .forEachIndexed { idx, (m, lb, tag) ->
-                    SegmentedButton(app.networkMode == m, { if (app.networkMode != m) onSelectMode(m) }, SegmentedButtonDefaults.itemShape(idx, 3),
-                        colors = if (m == AppNetworkMode.BLOCK_ALL) SegmentedButtonDefaults.colors(activeContainerColor = MaterialTheme.colorScheme.errorContainer, activeContentColor = MaterialTheme.colorScheme.error) else SegmentedButtonDefaults.colors(),
-                        modifier = Modifier.testTag(tag)) { Text(lb, maxLines = 1) }
-                }
+            listOf(Triple(AppNetworkMode.ALLOW, "允许联网", "net_allow_${app.packageName}"), Triple(AppNetworkMode.RESTRICT_BACKGROUND, "限制后台", "net_bg_${app.packageName}"), Triple(AppNetworkMode.BLOCK_ALL, "完全断网", "net_block_${app.packageName}")).forEachIndexed { idx, (m, lb, tag) ->
+                SegmentedButton(app.networkMode == m, { if (app.networkMode != m) onSelectMode(m) }, SegmentedButtonDefaults.itemShape(idx, 3),
+                    colors = if (m == AppNetworkMode.BLOCK_ALL) SegmentedButtonDefaults.colors(activeContainerColor = MaterialTheme.colorScheme.errorContainer, activeContentColor = MaterialTheme.colorScheme.error) else SegmentedButtonDefaults.colors(),
+                    modifier = Modifier.testTag(tag)) { Text(lb, maxLines = 1) }
+            }
         }
     }
 }
