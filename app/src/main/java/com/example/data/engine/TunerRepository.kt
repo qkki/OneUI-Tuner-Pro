@@ -18,7 +18,7 @@ class TunerRepository(private val context: Context, private val dao: OperationSn
     private fun shizukuReady() = shizukuBridge.refreshStatus() == ShizukuStatus.READY
     private fun modeNow() = if (shizukuReady()) ExecutionMode.SHIZUKU else ExecutionMode.GUIDED_STAGE
     private fun q(s: String) = "'${s.replace("'", "'\\''")}'"
-    private fun putCmd(ns: SettingNamespace, k: String, v: String, c: String? = null) = "settings put ${ns.cliName} $k ${if (v.isEmpty() || v.contains(' ') || v.contains(',')) "\"$v\"" else v}".let { b -> if (c != null) "$b && settings put ${ns.cliName} $c ${if (v.isEmpty() || v.contains(' ') || v.contains(',')) "\"$v\"" else v}" else b }
+    private fun putCmd(ns: SettingNamespace, k: String, v: String) = "settings put ${ns.cliName} $k ${if (v.isEmpty() || v.contains(' ') || v.contains(',')) "\"$v\"" else v}"
     private fun bgApply(p: String) = "cmd appops set $p RUN_ANY_IN_BACKGROUND ignore && am set-standby-bucket $p restricted"
     private fun bgUndo(p: String) = "cmd appops set $p RUN_ANY_IN_BACKGROUND allow && am set-standby-bucket $p active"
     private fun pkgOff(p: String) = "am force-stop $p && pm disable-user --user 0 $p"
@@ -27,12 +27,12 @@ class TunerRepository(private val context: Context, private val dao: OperationSn
     private fun shakeOn(p: String, cs: List<String>) = (listOf("cmd appops set $p BODY_SENSORS ignore 2>/dev/null", "cmd appops set $p ACTIVITY_RECOGNITION ignore 2>/dev/null") + cs.map { "(pm disable --user 0 ${q("$p/$it")} 2>/dev/null || pm disable ${q("$p/$it")} 2>/dev/null)" } + listOf("am force-stop $p")).joinToString("; ")
     private fun shakeOff(p: String, cs: List<String>) = (listOf("cmd appops set $p BODY_SENSORS default 2>/dev/null", "cmd appops set $p ACTIVITY_RECOGNITION default 2>/dev/null") + cs.map { "(pm enable ${q("$p/$it")} 2>/dev/null || pm default-state ${q("$p/$it")} 2>/dev/null)" }).joinToString("; ")
     private fun snap(k: String, c: OperationCategory, t: String, tgt: String, p: String, cur: String, a: String, u: String) = OperationSnapshotEntity(operationKey = k, category = c, title = t, targetIdentifier = tgt, previousValue = p, appliedValue = cur, applyCommand = a, undoCommand = u, executionMode = ExecutionMode.GUIDED_STAGE, status = OperationStatus.APPLIED)
-    private fun buildSettingUndo(d: SystemSettingDefinition, p: String) = if (p == "__UNSET__") "settings delete ${d.namespace.cliName} ${d.key}" + (d.companionKey?.let { " && ${putCmd(d.namespace, it, d.defaultFallbackValue)}" } ?: "") else putCmd(d.namespace, d.key, p, d.companionKey)
-    private fun sysPutAll(keys: List<String>, v: String) = if (!canWriteSys() || keys.isEmpty()) null else ({ keys.all { k -> runCatching { Settings.System.putString(context.contentResolver, k, v) }.getOrDefault(false) } })
-    private fun extractSysKeys(e: OperationSnapshotEntity, cmd: String) = when {
-        e.category == OperationCategory.SYSTEM_SETTING && e.targetIdentifier.startsWith("system.") -> Regex("settings put system ([A-Za-z0-9_]+)").findAll(cmd).map { it.groupValues[1] }.distinct().toList().ifEmpty { listOf(e.targetIdentifier.removePrefix("system.")) }
-        e.category == OperationCategory.SMART_MANAGER && cmd.startsWith("settings put system ") -> listOf(e.targetIdentifier)
-        else -> emptyList()
+    private fun buildSettingUndo(d: SystemSettingDefinition, p: String) = if (p == "__UNSET__") "settings delete ${d.namespace.cliName} ${d.key}" else putCmd(d.namespace, d.key, p)
+    private fun sysPut(key: String?, v: String): (() -> Boolean)? = if (!canWriteSys() || key.isNullOrBlank()) null else ({ runCatching { Settings.System.putString(context.contentResolver, key, v) }.getOrDefault(false) })
+    private fun extractSysKey(e: OperationSnapshotEntity, cmd: String) = when {
+        e.category == OperationCategory.SYSTEM_SETTING && e.targetIdentifier.startsWith("system.") -> e.targetIdentifier.removePrefix("system.")
+        e.category == OperationCategory.SMART_MANAGER && cmd.startsWith("settings put system ") -> e.targetIdentifier
+        else -> null
     }
 
     private suspend fun exec(cmd: String, ok: String, fail: String, stage: String, directWrite: (() -> Boolean)? = null, directMsg: String? = null): OperationActionOutcome {
@@ -48,17 +48,17 @@ class TunerRepository(private val context: Context, private val dao: OperationSn
     }
 
     suspend fun applySystemSetting(d: SystemSettingDefinition, newValue: String) = withContext(Dispatchers.IO) {
-        val k = "setting:${d.namespace.cliName}:${d.key}"; val p = dao.getActiveByKey(k)?.previousValue ?: (inspector.readSettingRawValue(d.namespace, d.key, d.companionKey) ?: "__UNSET__")
-        val a = putCmd(d.namespace, d.key, newValue, d.companionKey); val u = buildSettingUndo(d, p)
-        val sk = if (d.namespace == SettingNamespace.SYSTEM && d.supportsDirectSystemWrite) listOfNotNull(d.key, d.companionKey) else emptyList()
-        exec(a, "已通过 Shizuku 免Root写入「${d.titleZh}」，原值已记录可随时还原", "Shizuku 执行失败", "已生成可逆调校方案并保存原值快照（连接 Shizuku 后可一键真机写入）", sysPutAll(sk, newValue), "已通过本机系统设置直写修改「${d.titleZh}」，可随时一键还原")
+        val k = "setting:${d.namespace.cliName}:${d.key}"; val p = dao.getActiveByKey(k)?.previousValue ?: (inspector.readSettingRawValue(d.namespace, d.key) ?: "__UNSET__")
+        val a = putCmd(d.namespace, d.key, newValue); val u = buildSettingUndo(d, p)
+        val sk = if (d.namespace == SettingNamespace.SYSTEM && d.supportsDirectSystemWrite) d.key else null
+        exec(a, "已通过 Shizuku 免Root写入「${d.titleZh}」，原值已记录可随时还原", "Shizuku 执行失败", "已生成可逆调校方案并保存原值快照（连接 Shizuku 后可一键真机写入）", sysPut(sk, newValue), "已通过本机系统设置直写修改「${d.titleZh}」，可随时一键还原")
             .also { if (it.success) upsert(k, OperationCategory.SYSTEM_SETTING, d.titleZh, "${d.namespace.cliName}.${d.key}", p, newValue, a, u, it.executionMode) }
     }
 
     suspend fun restoreSystemSettingDefault(d: SystemSettingDefinition) = withContext(Dispatchers.IO) {
         dao.getActiveByKey("setting:${d.namespace.cliName}:${d.key}")?.let { return@withContext undoSnapshot(it.id) }
-        val dv = d.defaultFallbackValue; val sk = if (d.namespace == SettingNamespace.SYSTEM && d.supportsDirectSystemWrite) listOfNotNull(d.key, d.companionKey) else emptyList()
-        exec(putCmd(d.namespace, d.key, dv, d.companionKey), "已通过 Shizuku 将「${d.titleZh}」恢复系统默认 ($dv)", "恢复系统默认失败", "已生成恢复「${d.titleZh}」默认值（$dv）的 ADB 指令", sysPutAll(sk, dv), "已通过系统直写将「${d.titleZh}」恢复默认值 ($dv)")
+        val dv = d.defaultFallbackValue; val sk = if (d.namespace == SettingNamespace.SYSTEM && d.supportsDirectSystemWrite) d.key else null
+        exec(putCmd(d.namespace, d.key, dv), "已通过 Shizuku 将「${d.titleZh}」恢复系统默认 ($dv)", "恢复系统默认失败", "已生成恢复「${d.titleZh}」默认值（$dv）的 ADB 指令", sysPut(sk, dv), "已通过系统直写将「${d.titleZh}」恢复默认值 ($dv)")
     }
 
     suspend fun toggleSmartManagerFeature(feature: SmartManagerFeatureState, targetEnabled: Boolean) = withContext(Dispatchers.IO) {
@@ -68,8 +68,8 @@ class TunerRepository(private val context: Context, private val dao: OperationSn
             SmartManagerControlType.PACKAGE_COMPONENT -> if (targetEnabled) arrayOf("pm enable ${d.targetKeyOrPackage}", "pm disable-user --user 0 ${d.targetKeyOrPackage}", "disabled-user", "enabled") else arrayOf(pkgOff(d.targetKeyOrPackage), "pm enable ${d.targetKeyOrPackage}", "enabled", "disabled-user")
             SmartManagerControlType.SETTING_SWITCH -> { val ns = d.settingNamespace ?: SettingNamespace.GLOBAL; val prev = ex?.previousValue ?: (inspector.readSettingRawValue(ns, d.targetKeyOrPackage) ?: "__UNSET__"); val next = if (targetEnabled) d.enabledValue else d.disabledValue; arrayOf(putCmd(ns, d.targetKeyOrPackage, next), if (prev == "__UNSET__") "settings delete ${ns.cliName} ${d.targetKeyOrPackage}" else putCmd(ns, d.targetKeyOrPackage, prev), prev, next) }
         }
-        val sk = if (d.controlType == SmartManagerControlType.SETTING_SWITCH && d.settingNamespace == SettingNamespace.SYSTEM) listOf(d.targetKeyOrPackage) else emptyList()
-        exec(a, "已${if (targetEnabled) "启用" else "停用"}智能管理器功能「${d.titleZh}」，可随时还原", "智能管理器调校失败", "已保存「${d.titleZh}」可逆策略（连接 Shizuku 后立即真机生效）", sysPutAll(sk, n), "已通过系统直写更新「${d.titleZh}」，可随时一键还原").also { out ->
+        val sk = if (d.controlType == SmartManagerControlType.SETTING_SWITCH && d.settingNamespace == SettingNamespace.SYSTEM) d.targetKeyOrPackage else null
+        exec(a, "已${if (targetEnabled) "启用" else "停用"}智能管理器功能「${d.titleZh}」，可随时还原", "智能管理器调校失败", "已保存「${d.titleZh}」可逆策略（连接 Shizuku 后立即真机生效）", sysPut(sk, n), "已通过系统直写更新「${d.titleZh}」，可随时一键还原").also { out ->
             if (out.success) {
                 if (d.controlType == SmartManagerControlType.PACKAGE_COMPONENT) inspector.patchProbePackageDisabled(d.targetKeyOrPackage, !targetEnabled)
                 if (!(ex == null && feature.isModifiedOutsideDb && targetEnabled == d.defaultEnabled)) upsert(k, OperationCategory.SMART_MANAGER, "智能管理器 · ${d.titleZh}", d.targetKeyOrPackage, p, n, a, u, out.executionMode)
@@ -141,13 +141,13 @@ class TunerRepository(private val context: Context, private val dao: OperationSn
         val e = dao.getById(id) ?: return@withContext OperationActionOutcome(false, "未找到对应的可逆操作记录", ExecutionMode.GUIDED_STAGE)
         if (e.status == OperationStatus.UNDONE) return@withContext OperationActionOutcome(true, "该操作此前已还原", e.executionMode)
         exec(e.undoCommand, "已通过 Shizuku 精准还原「${e.title}」至原值 (${e.previousValue})", "Shizuku 还原失败", "已标记还原「${e.title}」（可执行对应 ADB 还原指令同步系统）",
-            if (e.previousValue != "__UNSET__") sysPutAll(extractSysKeys(e, e.undoCommand), e.previousValue) else null, "已通过系统设置直写还原「${e.title}」至原值 (${e.previousValue})"
+            if (e.previousValue != "__UNSET__") sysPut(extractSysKey(e, e.undoCommand), e.previousValue) else null, "已通过系统设置直写还原「${e.title}」至原值 (${e.previousValue})"
         ).also { if (it.success) { inspector.patchAfterSnapshotChange(e, true); dao.update(e.copy(status = OperationStatus.UNDONE, updatedAtMillis = System.currentTimeMillis())) } }
     }
 
     suspend fun redoSnapshot(id: Long) = withContext(Dispatchers.IO) {
         val e = dao.getById(id) ?: return@withContext OperationActionOutcome(false, "未找到操作记录", ExecutionMode.GUIDED_STAGE)
-        exec(e.applyCommand, "已重新应用「${e.title}」", "重新应用失败", "已重新应用「${e.title}」", sysPutAll(extractSysKeys(e, e.applyCommand), e.appliedValue))
+        exec(e.applyCommand, "已重新应用「${e.title}」", "重新应用失败", "已重新应用「${e.title}」", sysPut(extractSysKey(e, e.applyCommand), e.appliedValue))
             .also { if (it.success) { inspector.patchAfterSnapshotChange(e, false); dao.update(e.copy(status = OperationStatus.APPLIED, executionMode = it.executionMode, updatedAtMillis = System.currentTimeMillis())) } }
     }
 
@@ -156,7 +156,7 @@ class TunerRepository(private val context: Context, private val dao: OperationSn
         val ready = shizukuReady(); val now = System.currentTimeMillis(); val updated = ArrayList<OperationSnapshotEntity>(list.size); var err: String? = null
         val res = if (ready) shizukuBridge.executeShellBatch(list.map { it.undoCommand }) else null
         list.forEachIndexed { i, e ->
-            val ok = if (res != null) res[i].isSuccess else if (e.previousValue != "__UNSET__") sysPutAll(extractSysKeys(e, e.undoCommand), e.previousValue)?.invoke() ?: true else true
+            val ok = if (res != null) res[i].isSuccess else if (e.previousValue != "__UNSET__") sysPut(extractSysKey(e, e.undoCommand), e.previousValue)?.invoke() ?: true else true
             if (ok) { inspector.patchAfterSnapshotChange(e, true); updated.add(e.copy(status = OperationStatus.UNDONE, updatedAtMillis = now)) }
             else if (err == null && res != null) err = "Shizuku 还原失败：${res[i].stderr.ifBlank { res[i].stdout }}"
         }
@@ -195,7 +195,7 @@ class TunerRepository(private val context: Context, private val dao: OperationSn
     }
 
     private fun buildSettingSnaps(pairs: List<Pair<String, String>>, skipSame: Boolean = false) = pairs.mapNotNull { (id, v) ->
-        OneUiCatalog.systemSettings.firstOrNull { it.id == id }?.let { d -> val prev = inspector.readSettingRawValue(d.namespace, d.key, d.companionKey) ?: "__UNSET__"; if (skipSame && prev == v) null else snap("setting:${d.namespace.cliName}:${d.key}", OperationCategory.SYSTEM_SETTING, d.titleZh, "${d.namespace.cliName}.${d.key}", prev, v, putCmd(d.namespace, d.key, v, d.companionKey), buildSettingUndo(d, prev)) }
+        OneUiCatalog.systemSettings.firstOrNull { it.id == id }?.let { d -> val prev = inspector.readSettingRawValue(d.namespace, d.key) ?: "__UNSET__"; if (skipSame && prev == v) null else snap("setting:${d.namespace.cliName}:${d.key}", OperationCategory.SYSTEM_SETTING, d.titleZh, "${d.namespace.cliName}.${d.key}", prev, v, putCmd(d.namespace, d.key, v), buildSettingUndo(d, prev)) }
     }
 
     suspend fun enableDeepPowerSaving(apps: List<ManagedAppState>) = withContext(Dispatchers.IO) {
@@ -221,7 +221,7 @@ class TunerRepository(private val context: Context, private val dao: OperationSn
     suspend fun syncPreExistingChangesToLedger(systemSettings: List<LiveSystemSettingState>, smartManagerFeatures: List<SmartManagerFeatureState>, bloatwareItems: List<DetectedBloatwareState>, telemetryItems: List<DetectedTelemetryState>, shakeAdApps: List<DetectedShakeAdAppState>, managedApps: List<ManagedAppState>) = withContext(Dispatchers.IO) {
         val mode = modeNow(); val existing = dao.getAllAppliedOnce().mapTo(HashSet()) { it.operationKey }; val now = System.currentTimeMillis(); val list = mutableListOf<OperationSnapshotEntity>()
         fun add(k: String, c: OperationCategory, t: String, tgt: String, p: String, cur: String, a: String, u: String) { if (k !in existing) list.add(snap(k, c, "$t (同步接管)", tgt, p, cur, a, u).copy(executionMode = mode, createdAtMillis = now, updatedAtMillis = now)) }
-        systemSettings.filter { it.isDifferentFromDefault && !it.isModifiedByUser }.forEach { val d = it.definition; add("setting:${d.namespace.cliName}:${d.key}", OperationCategory.SYSTEM_SETTING, d.titleZh, "${d.namespace.cliName}.${d.key}", d.defaultFallbackValue, it.currentValue, putCmd(d.namespace, d.key, it.currentValue, d.companionKey), putCmd(d.namespace, d.key, d.defaultFallbackValue, d.companionKey)) }
+        systemSettings.filter { it.isDifferentFromDefault && !it.isModifiedByUser }.forEach { val d = it.definition; add("setting:${d.namespace.cliName}:${d.key}", OperationCategory.SYSTEM_SETTING, d.titleZh, "${d.namespace.cliName}.${d.key}", d.defaultFallbackValue, it.currentValue, putCmd(d.namespace, d.key, it.currentValue), putCmd(d.namespace, d.key, d.defaultFallbackValue)) }
         smartManagerFeatures.filter { it.isModifiedOutsideDb }.forEach { f -> val d = f.definition; if (d.controlType == SmartManagerControlType.PACKAGE_COMPONENT) add("sm:${d.id}", OperationCategory.SMART_MANAGER, "智能管理器 · ${d.titleZh}", d.targetKeyOrPackage, "enabled", "disabled-user", pkgOff(d.targetKeyOrPackage), "pm enable ${d.targetKeyOrPackage}") else { val ns = d.settingNamespace ?: SettingNamespace.GLOBAL; val dv = if (d.defaultEnabled) d.enabledValue else d.disabledValue; val cv = if (f.isCurrentlyEnabled) d.enabledValue else d.disabledValue; add("sm:${d.id}", OperationCategory.SMART_MANAGER, "智能管理器 · ${d.titleZh}", d.targetKeyOrPackage, dv, cv, putCmd(ns, d.targetKeyOrPackage, cv), putCmd(ns, d.targetKeyOrPackage, dv)) } }
         bloatwareItems.filter { it.isInstalled && !it.isEnabled && it.appliedSnapshotId == null }.forEach { add("pkg:${it.packageName}", OperationCategory.BLOATWARE_AD, "停用组件 · ${it.installedAppLabel ?: it.titleZh}", it.packageName, "enabled", "disabled-user", pkgOff(it.packageName), "pm enable ${it.packageName}") }
         telemetryItems.filter { it.isInstalled && !it.isEnabled && it.appliedSnapshotId == null }.forEach { add("pkg:${it.packageName}", OperationCategory.CARRIER_TELEMETRY, "停用组件 · ${it.titleZh}", it.packageName, "enabled", "disabled-user", pkgOff(it.packageName), "pm enable ${it.packageName}") }

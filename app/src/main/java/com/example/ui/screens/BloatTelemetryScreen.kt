@@ -27,10 +27,10 @@ fun BloatTelemetryScreen(
     onBatchDisableSafeBloat: () -> Unit, onBatchDisableSafeTelemetry: () -> Unit, onBatchDisableShakeAds: () -> Unit, modifier: Modifier = Modifier
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    val q = uiState.componentSearchQuery.trim().lowercase(); val onlyInst = uiState.preferences.onlyShowInstalled
-    val bloat = remember(uiState.bloatwareItems, onlyInst, q) { uiState.bloatwareItems.filter { (!onlyInst || it.isInstalled || it.appliedSnapshotId != null) && (q.isEmpty() || it.titleZh.lowercase().contains(q) || it.packageName.lowercase().contains(q)) } }
-    val tel = remember(uiState.telemetryItems, onlyInst, q) { uiState.telemetryItems.filter { (!onlyInst || it.isInstalled || it.appliedSnapshotId != null) && (q.isEmpty() || it.titleZh.lowercase().contains(q) || it.packageName.lowercase().contains(q) || it.carrierOrSourceZh.lowercase().contains(q)) } }
-    val shake = remember(uiState.shakeAdApps, q) { uiState.shakeAdApps.filter { q.isEmpty() || it.appName.lowercase().contains(q) || it.packageName.lowercase().contains(q) || it.detectedSdks.any { s -> s.lowercase().contains(q) } } }
+    val q = uiState.componentSearchQuery.trim(); val onlyInst = uiState.preferences.onlyShowInstalled
+    val bloat = remember(uiState.bloatwareItems, onlyInst, q) { uiState.bloatwareItems.filter { (!onlyInst || it.isInstalled || it.appliedSnapshotId != null) && (q.isEmpty() || it.titleZh.contains(q, true) || it.packageName.contains(q, true)) } }
+    val tel = remember(uiState.telemetryItems, onlyInst, q) { uiState.telemetryItems.filter { (!onlyInst || it.isInstalled || it.appliedSnapshotId != null) && (q.isEmpty() || it.titleZh.contains(q, true) || it.packageName.contains(q, true) || it.carrierOrSourceZh.contains(q, true)) } }
+    val shake = remember(uiState.shakeAdApps, q) { uiState.shakeAdApps.filter { q.isEmpty() || it.appName.contains(q, true) || it.packageName.contains(q, true) || it.detectedSdks.any { s -> s.contains(q, true) } } }
 
     Column(modifier.fillMaxSize()) {
         TunerSegmentedTabs(listOf(Triple(Icons.Rounded.CleaningServices, "预装 (${uiState.installedBloatCount})", "tab_bloatware_ads"), Triple(Icons.Rounded.CellTower, "遥测 (${uiState.activeTelemetryCount})", "tab_carrier_telemetry"), Triple(Icons.Rounded.ScreenRotation, "摇一摇 (${uiState.activeShakeAdRiskCount})", "tab_shake_ads")), tab) { tab = it }

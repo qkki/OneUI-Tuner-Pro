@@ -25,10 +25,10 @@ fun BackgroundAppsScreen(
     onBatchRestrictClipboard: () -> Unit, onSelectNetworkMode: (ManagedAppState, AppNetworkMode) -> Unit,
     onToggleGlobalDataSaver: (Boolean) -> Unit, onForceStop: (String, String) -> Unit, modifier: Modifier = Modifier
 ) {
-    var tab by rememberSaveable { mutableIntStateOf(0) }; val q = uiState.appSearchQuery.trim().lowercase()
+    var tab by rememberSaveable { mutableIntStateOf(0) }; val q = uiState.appSearchQuery.trim()
     val apps = remember(uiState.managedApps, q, uiState.appFilter, tab) {
         uiState.managedApps.filter { a ->
-            (q.isEmpty() || a.appName.lowercase().contains(q) || a.packageName.lowercase().contains(q)) && when (uiState.appFilter) {
+            (q.isEmpty() || a.appName.contains(q, ignoreCase = true) || a.packageName.contains(q, ignoreCase = true)) && when (uiState.appFilter) {
                 BackgroundAppFilter.ALL -> true; BackgroundAppFilter.RUNNING -> a.isRunningProcess; BackgroundAppFilter.UNOPTIMIZED -> a.isIgnoringBatteryOptimization; BackgroundAppFilter.THIRD_PARTY -> !a.isSystemApp
                 BackgroundAppFilter.RESTRICTED -> when (tab) { 0 -> a.isBackgroundRestrictedByTuner; 1 -> a.isClipboardRestrictedByTuner; else -> a.isNetworkRestrictedByTuner }
             } && (tab != 2 || a.hasInternetPermission)

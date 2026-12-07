@@ -11,6 +11,7 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
@@ -18,14 +19,19 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.engine.*
 import com.example.data.registry.OneUiCatalog
 import com.example.ui.TunerUiState
 import com.example.ui.components.*
+import kotlinx.coroutines.delay
+import java.util.Locale
 
 @Composable
 fun OverviewScreen(
-    uiState: TunerUiState, onRefreshScan: () -> Unit, onEnablePowerSaver: () -> Unit, onUndoAll: () -> Unit,
+    uiState: TunerUiState, thermal: ThermalDiagnosticSnapshot, onRefreshThermal: () -> Unit,
+    onRefreshScan: () -> Unit, onEnablePowerSaver: () -> Unit, onUndoAll: () -> Unit,
     onSyncPreExisting: () -> Unit, onApplyPreset: (String) -> Unit, onNavigateToSettings: () -> Unit,
     onNavigateToBackground: () -> Unit, onNavigateToTelemetry: () -> Unit, onNavigateToHistory: () -> Unit, modifier: Modifier = Modifier
 ) {
@@ -33,6 +39,14 @@ fun OverviewScreen(
     val bloatActive = uiState.installedBloatCount; val telActive = uiState.activeTelemetryCount
     val purityScore = (100 - ((bloatActive + telActive).coerceAtLeast(0) * 4).coerceAtMost(65)).coerceIn(25, 100)
     val activeSettingsCount = remember(uiState.systemSettings) { uiState.systemSettings.count { it.isActiveOrModified } }
+
+    LaunchedEffect(Unit) {
+        onRefreshThermal()
+        while (true) {
+            delay(2500L)
+            onRefreshThermal()
+        }
+    }
 
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
@@ -57,6 +71,20 @@ fun OverviewScreen(
                     }
                 }
             }
+        }
+        item {
+            ThermalMonitorCard(
+                thermal = thermal,
+                onRefresh = onRefreshThermal,
+                onAction = { target ->
+                    when (target) {
+                        ThermalActionTarget.POWER_SAVER -> onEnablePowerSaver()
+                        ThermalActionTarget.BACKGROUND_APPS -> onNavigateToBackground()
+                        ThermalActionTarget.SYSTEM_SETTINGS -> onNavigateToSettings()
+                        ThermalActionTarget.COMPONENTS -> onNavigateToTelemetry()
+                    }
+                }
+            )
         }
         if (activeCount > 0) item {
             Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f), border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f))) {
@@ -94,6 +122,114 @@ fun OverviewScreen(
                 Spacer(Modifier.height(6.dp)); Text(p.subtitleZh, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(12.dp)); Button({ onApplyPreset(p.id) }, Modifier.fillMaxWidth().testTag("apply_${p.id}")) { Text("应用可逆预设") }
             }
+        }
+    }
+}
+
+@Composable
+private fun ThermalMonitorCard(thermal: ThermalDiagnosticSnapshot, onRefresh: () -> Unit, onAction: (ThermalActionTarget) -> Unit) {
+    val accent = when (thermal.severity) {
+        ThermalSeverity.COOL, ThermalSeverity.NORMAL -> MaterialTheme.colorScheme.secondary
+        ThermalSeverity.WARM -> MaterialTheme.colorScheme.tertiary
+        ThermalSeverity.HOT, ThermalSeverity.CRITICAL -> MaterialTheme.colorScheme.error
+    }
+    fun fmt(t: Float?) = if (t != null) String.format(Locale.US, "%.1f°C", t) else "--"
+    val extraTileLabel: String; val extraTileValue: String; val extraTileSub: String
+    when {
+        thermal.gpuTempC != null -> { extraTileLabel = "图形 GPU"; extraTileValue = fmt(thermal.gpuTempC); extraTileSub = if (thermal.skinTempC != null) "机身 ${fmt(thermal.skinTempC)}" else "实时 GPU 热区" }
+        thermal.skinTempC != null -> { extraTileLabel = "机身表面"; extraTileValue = fmt(thermal.skinTempC); extraTileSub = thermal.thermalStatusLabelZh }
+        thermal.thermalHeadroom != null -> { extraTileLabel = "温控余量"; extraTileValue = "${((1f - thermal.thermalHeadroom).coerceIn(0f, 1f) * 100).toInt()}%"; extraTileSub = thermal.thermalStatusLabelZh }
+        else -> { extraTileLabel = "系统温控"; extraTileValue = thermal.thermalStatusLabelZh.substringBefore(" "); extraTileSub = "API 温控档位" }
+    }
+    val peakNorm = ((listOfNotNull(thermal.cpuTempC, thermal.motherboardTempC, thermal.batteryTempC).maxOrNull() ?: 30f) - 24f).div(46f).coerceIn(0.08f, 1f)
+
+    Surface(
+        modifier = Modifier.fillMaxWidth().testTag("thermal_monitor_card"),
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f))
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Thermostat, "设备实时温度", tint = accent, modifier = Modifier.size(20.dp))
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text("实时设备温度与发热诊断", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                        Text(if (thermal.isCharging) "${thermal.chargeTypeLabel}中 · 实时监测" else "${thermal.chargeTypeLabel} · 实时监测", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TunerBadge(thermal.severity.labelZh, accent)
+                    IconButton(onClick = onRefresh, modifier = Modifier.size(48.dp).testTag("thermal_refresh_button")) {
+                        Icon(Icons.Rounded.Sync, "刷新温度读数", tint = accent, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ThermalSensorTile("主板 / PCB", fmt(thermal.motherboardTempC), thermal.motherboardSensorSource ?: "需 Shizuku 读热区", accent, Modifier.weight(1f))
+                    ThermalSensorTile("处理器 CPU", fmt(thermal.cpuTempC), thermal.cpuSensorSource ?: "需 Shizuku 读热区", MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ThermalSensorTile("电池温度", fmt(thermal.batteryTempC), if (thermal.batteryLevelPct >= 0) "${thermal.chargeTypeLabel} · ${thermal.batteryLevelPct}%" else thermal.chargeTypeLabel, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f))
+                    ThermalSensorTile(extraTileLabel, extraTileValue, extraTileSub, accent, Modifier.weight(1f))
+                }
+            }
+
+            Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                Box(Modifier.fillMaxWidth(peakNorm).fillMaxHeight().background(Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.tertiary, accent))))
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("发热原因识别", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                thermal.heatingCauses.forEach { cause ->
+                    Row(verticalAlignment = Alignment.Top) {
+                        Icon(Icons.Rounded.Info, null, tint = accent, modifier = Modifier.padding(top = 2.dp).size(15.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(cause, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+            }
+
+            if (thermal.suggestions.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("降温与优化建议", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    thermal.suggestions.forEach { tip ->
+                        Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(tip.titleZh, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+                                    Text(tip.detailZh, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if (tip.actionLabelZh != null && tip.actionTarget != null) {
+                                    Spacer(Modifier.width(8.dp))
+                                    FilledTonalButton(
+                                        onClick = { onAction(tip.actionTarget) },
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.testTag("thermal_action_${tip.actionTarget.name.lowercase()}")
+                                    ) { Text(tip.actionLabelZh, maxLines = 1) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThermalSensorTile(label: String, tempText: String, source: String, accent: Color, modifier: Modifier = Modifier) {
+    Surface(modifier = modifier, shape = RoundedCornerShape(14.dp), color = accent.copy(alpha = 0.09f)) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(2.dp))
+            Text(tempText, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+            Text(source, style = MaterialTheme.typography.labelSmall, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

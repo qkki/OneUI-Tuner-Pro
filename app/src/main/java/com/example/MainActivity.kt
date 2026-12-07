@@ -76,7 +76,10 @@ private fun StarShieldAppShell(vm: TunerViewModel, st: TunerUiState) {
                     OutcomeBannerCard(st.latestOutcome, vm::dismissOutcomeBanner)
                     Box(Modifier.weight(1f).widthIn(max = 760.dp)) {
                         NavHost(nav, startDestination = OverviewRoute) {
-                            composable<OverviewRoute> { OverviewScreen(st, { vm.refreshAll(true) }, vm::enableDeepPowerSaving, vm::undoAllApplied, vm::syncPreExistingChangesToLedger, vm::applyPreset, { go(SettingsRoute) }, { go(BackgroundRoute) }, { go(ComponentsRoute) }, { go(HistoryRoute) }) }
+                            composable<OverviewRoute> {
+                                val thermal by vm.thermalState.collectAsStateWithLifecycle()
+                                OverviewScreen(st, thermal, vm::refreshThermalOnly, { vm.refreshAll(true) }, vm::enableDeepPowerSaving, vm::undoAllApplied, vm::syncPreExistingChangesToLedger, vm::applyPreset, { go(SettingsRoute) }, { go(BackgroundRoute) }, { go(ComponentsRoute) }, { go(HistoryRoute) })
+                            }
                             composable<SettingsRoute> { SystemSettingsScreen(st, vm::setSettingSubcategoryFilter, vm::applySystemSetting, vm::restoreSettingDefault, vm::toggleSmartManagerFeature, vm::undoSnapshot) }
                             composable<BackgroundRoute> { BackgroundAppsScreen(st, vm::setAppSearchQuery, vm::setAppFilter, vm::toggleBackgroundRestriction, vm::toggleClipboardPermission, vm::batchRestrictThirdPartyClipboard, vm::setNetworkMode, vm::toggleGlobalDataSaver, vm::forceStopApp) }
                             composable<ComponentsRoute> { BloatTelemetryScreen(st, vm::setComponentSearchQuery, vm::setOnlyShowInstalled, vm::disableBloatware, vm::disableTelemetry, vm::restorePackageComponent, vm::disableShakeAd, vm::restoreShakeAd, vm::undoSnapshot, vm::batchDisableSafeBloatware, vm::batchDisableSafeTelemetry, vm::batchDisableHighRiskShakeAds) }

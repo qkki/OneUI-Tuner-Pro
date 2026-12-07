@@ -197,24 +197,45 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `one ui 85 battery percentage dual-writes primary and companion keys cleanly`() = runTest {
-        val batteryDef = OneUiCatalog.systemSettings.first { it.id == "battery_percentage" }
-        assertEquals("display_battery_percentage", batteryDef.key)
-        assertEquals("status_bar_show_battery_percent", batteryDef.companionKey)
+    fun `battery percentage setting is removed and thermal diagnostics diagnose heating causes`() {
+        assertTrue(
+            OneUiCatalog.systemSettings.none {
+                it.id == "battery_percentage" ||
+                    it.key == "display_battery_percentage" ||
+                    it.key == "status_bar_show_battery_percent"
+            }
+        )
 
-        android.provider.Settings.System.putString(context.contentResolver, "status_bar_show_battery_percent", "0")
+        assertEquals(42.3f, DeviceInspector.parseThermalTemp("42300")!!, 0.01f)
+        assertEquals(36.5f, DeviceInspector.parseThermalTemp("365")!!, 0.01f)
+        assertEquals(38.0f, DeviceInspector.parseThermalTemp("38")!!, 0.01f)
+        assertEquals(null, DeviceInspector.parseThermalTemp("0"))
+
         val inspector = DeviceInspector(context)
-        val initial = inspector.inspectSystemSettings(emptyMap()).first { it.definition.id == "battery_percentage" }
-        assertEquals("0", initial.currentValue)
-
-        val res = repository.applySystemSetting(batteryDef, "0")
-        assertTrue(res.success)
-        val cmd = res.adbCommandPreview.orEmpty()
-        assertTrue(cmd.contains("settings put system display_battery_percentage 0"))
-        assertTrue(cmd.contains("settings put system status_bar_show_battery_percent 0"))
-
-        assertTrue(repository.undoAllApplied().success)
-        assertEquals(0, repository.activeSnapshots.first().size)
+        val diag = inspector.analyzeHeatingDiagnostics(
+            cpuTempC = 58.5f,
+            motherboardTempC = 44.2f,
+            gpuTempC = 51.0f,
+            batteryTempC = 41.0f,
+            skinTempC = 40.5f,
+            isCharging = true,
+            chargeTypeLabel = "AC 快充",
+            powerThermalStatus = 2,
+            runningThirdPartyApps = listOf("应用A", "应用B"),
+            unoptimizedAppsCount = 2,
+            activeTelemetryCount = 3,
+            enhancedProcessingOn = true,
+            freezerDisabled = true,
+            wirelessScanOn = true
+        )
+        assertEquals(com.example.data.engine.ThermalSeverity.HOT, diag.severity)
+        assertTrue(diag.heatingCauses.any { it.contains("充电叠加发热") })
+        assertTrue(diag.heatingCauses.any { it.contains("处理器高负载") })
+        assertTrue(diag.heatingCauses.any { it.contains("主板区域偏热") })
+        assertTrue(diag.heatingCauses.any { it.contains("增强处理") })
+        assertTrue(diag.suggestions.any { it.actionTarget == com.example.data.engine.ThermalActionTarget.POWER_SAVER })
+        assertTrue(diag.suggestions.any { it.actionTarget == com.example.data.engine.ThermalActionTarget.BACKGROUND_APPS })
+        assertTrue(diag.suggestions.any { it.actionTarget == com.example.data.engine.ThermalActionTarget.SYSTEM_SETTINGS })
     }
 
     @Test
