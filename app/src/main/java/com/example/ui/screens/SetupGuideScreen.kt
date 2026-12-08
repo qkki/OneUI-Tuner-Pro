@@ -7,7 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.*
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -17,8 +17,13 @@ import androidx.compose.ui.unit.dp
 import com.example.shizuku.ShizukuStatus
 import com.example.ui.components.*
 
-@Composable
-fun EnvironmentCheckSplash(modifier: Modifier = Modifier) = Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.Center) {
+private val SETUP_STEPS = listOf(
+    "1" to ("开启开发者选项" to "打开系统「设置 → 关于手机 → 软件信息」，连续点击 7 次“编译编号”。"),
+    "2" to ("准备 Shizuku 免 Root 服务" to "安装并打开 Shizuku，按应用内引导通过「无线调试」配对并启动服务。"),
+    "3" to ("返回本应用自动进入" to "完成配置返回「三星净化」后，应用会自动识别并直接进入主界面。")
+)
+
+@Composable fun EnvironmentCheckSplash(modifier: Modifier = Modifier) = Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.Center) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
         Box(Modifier.size(64.dp).clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Shield, "三星净化徽标", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp)) }
         Spacer(Modifier.height(16.dp)); Text("三星净化", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
@@ -27,9 +32,8 @@ fun EnvironmentCheckSplash(modifier: Modifier = Modifier) = Box(modifier.fillMax
     }
 }
 
-@Composable
-fun SetupGuideScreen(shizukuStatus: ShizukuStatus, canWriteSettings: Boolean, onRequestPermission: () -> Unit, onRecheck: () -> Unit, onContinueOffline: () -> Unit, modifier: Modifier = Modifier) {
-    val ctx = LocalContext.current; val grad = Brush.verticalGradient(listOf(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f), MaterialTheme.colorScheme.background))
+@Composable fun SetupGuideScreen(shizukuStatus: ShizukuStatus, canWriteSettings: Boolean, onRequestPermission: () -> Unit, onRecheck: () -> Unit, onContinueOffline: () -> Unit, modifier: Modifier = Modifier) {
+    val ctx = LocalContext.current; val c1 = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f); val c2 = MaterialTheme.colorScheme.background; val grad = remember(c1, c2) { Brush.verticalGradient(listOf(c1, c2)) }
     Box(modifier.fillMaxSize().background(grad).statusBarsPadding().navigationBarsPadding(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.fillMaxSize().widthIn(max = 600.dp).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -50,21 +54,10 @@ fun SetupGuideScreen(shizukuStatus: ShizukuStatus, canWriteSettings: Boolean, on
             }
             if (shizukuStatus != ShizukuStatus.PERMISSION_REQUIRED) TunerCard {
                 Text("配置步骤指引", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                listOf("1" to ("开启开发者选项" to "打开系统「设置 → 关于手机 → 软件信息」，连续点击 7 次“编译编号”。"), "2" to ("准备 Shizuku 免 Root 服务" to "安装并打开 Shizuku，按应用内引导通过「无线调试」配对并启动服务。"), "3" to ("返回本应用自动进入" to "完成配置返回「三星净化」后，应用会自动识别并直接进入主界面。")).forEach { (step, td) ->
-                    Spacer(Modifier.height(10.dp))
-                    Row(verticalAlignment = Alignment.Top) {
-                        Box(Modifier.size(24.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) { Text(step, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold) }
-                        Spacer(Modifier.width(10.dp)); Column(Modifier.weight(1f)) { Text(td.first, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface); Text(td.second, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    }
-                }
+                SETUP_STEPS.forEach { (step, td) -> Spacer(Modifier.height(10.dp)); Row(verticalAlignment = Alignment.Top) { Box(Modifier.size(24.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) { Text(step, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold) }; Spacer(Modifier.width(10.dp)); Column(Modifier.weight(1f)) { Text(td.first, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface); Text(td.second, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } } }
                 if (shizukuStatus == ShizukuStatus.SERVICE_NOT_RUNNING) { Spacer(Modifier.height(12.dp)); OutlinedButton({ openDeveloperOptions(ctx) }, Modifier.fillMaxWidth()) { Text("快捷跳转系统「开发者选项」") } }
             }
-            if (!canWriteSettings) TunerCard {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column(Modifier.weight(1f)) { Text("可选：允许修改系统设置", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface); Text("用于调节熄屏超时、系统营销开关等本地系统项。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    Spacer(Modifier.width(8.dp)); OutlinedButton({ openWriteSettingsPermission(ctx) }) { Text("去开启") }
-                }
-            }
+            if (!canWriteSettings) TunerCard { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Column(Modifier.weight(1f)) { Text("可选：允许修改系统设置", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface); Text("用于调节熄屏超时、系统营销开关等本地系统项。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }; Spacer(Modifier.width(8.dp)); OutlinedButton({ openWriteSettingsPermission(ctx) }) { Text("去开启") } } }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { TextButton(onContinueOffline, Modifier.testTag("setup_offline_preview_button")) { Text("暂不配置，仅离线查看或生成还原脚本") } }
         }
     }

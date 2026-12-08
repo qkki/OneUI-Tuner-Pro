@@ -33,8 +33,14 @@ import kotlinx.serialization.Serializable
 @Serializable object BackgroundRoute
 @Serializable object ComponentsRoute
 @Serializable object HistoryRoute
-
 private data class NavTabItem<T : Any>(val route: T, val label: String, val selIcon: ImageVector, val unselIcon: ImageVector, val tag: String)
+private val NAV_TABS = listOf(
+    NavTabItem(OverviewRoute, "总览", Icons.Rounded.Dashboard, Icons.Outlined.Dashboard, "nav_overview"),
+    NavTabItem(SettingsRoute, "系统智管", Icons.Rounded.Tune, Icons.Outlined.Tune, "nav_settings"),
+    NavTabItem(BackgroundRoute, "权限后台", Icons.Rounded.Memory, Icons.Outlined.Memory, "nav_background"),
+    NavTabItem(ComponentsRoute, "净化检测", Icons.Rounded.CleaningServices, Icons.Outlined.CleaningServices, "nav_components"),
+    NavTabItem(HistoryRoute, "可逆还原", Icons.Rounded.History, Icons.Outlined.History, "nav_history")
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -56,31 +62,25 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun TabIcon(tab: NavTabItem<out Any>, sel: Boolean, count: Int) { val ic = if (sel) tab.selIcon else tab.unselIcon; if (tab.route is HistoryRoute && count > 0) BadgedBox(badge = { Badge { Text("$count") } }) { Icon(ic, tab.label) } else Icon(ic, tab.label) }
+@Composable private fun TabIcon(t: NavTabItem<out Any>, sel: Boolean, n: Int) { val ic = if (sel) t.selIcon else t.unselIcon; if (t.route is HistoryRoute && n > 0) BadgedBox(badge = { Badge { Text("$n") } }) { Icon(ic, t.label) } else Icon(ic, t.label) }
 
-@Composable
-private fun StarShieldAppShell(vm: TunerViewModel, st: TunerUiState) {
+@Composable private fun StarShieldAppShell(vm: TunerViewModel, st: TunerUiState) {
     val nav = rememberNavController(); val dest = nav.currentBackStackEntryAsState().value?.destination
-    val tabs = remember { listOf(NavTabItem(OverviewRoute, "总览", Icons.Rounded.Dashboard, Icons.Outlined.Dashboard, "nav_overview"), NavTabItem(SettingsRoute, "系统智管", Icons.Rounded.Tune, Icons.Outlined.Tune, "nav_settings"), NavTabItem(BackgroundRoute, "权限后台", Icons.Rounded.Memory, Icons.Outlined.Memory, "nav_background"), NavTabItem(ComponentsRoute, "净化检测", Icons.Rounded.CleaningServices, Icons.Outlined.CleaningServices, "nav_components"), NavTabItem(HistoryRoute, "可逆还原", Icons.Rounded.History, Icons.Outlined.History, "nav_history")) }
     val go: (Any) -> Unit = { r -> nav.navigate(r) { popUpTo(nav.graph.findStartDestination().id) { saveState = true }; launchSingleTop = true; restoreState = true } }
     val active = st.activeSnapshots.size
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
         Scaffold(contentWindowInsets = WindowInsets.navigationBars, containerColor = MaterialTheme.colorScheme.background, bottomBar = {
-            if (!useRail) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) { tabs.forEach { t -> val sel = dest?.hasRoute(t.route::class) == true; NavigationBarItem(sel, { go(t.route) }, { TabIcon(t, sel, active) }, label = { Text(t.label, maxLines = 1) }, modifier = Modifier.testTag(t.tag)) } }
+            if (!useRail) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) { NAV_TABS.forEach { t -> val sel = dest?.hasRoute(t.route::class) == true; NavigationBarItem(sel, { go(t.route) }, { TabIcon(t, sel, active) }, label = { Text(t.label, maxLines = 1) }, modifier = Modifier.testTag(t.tag)) } }
         }) { pad ->
             Row(Modifier.fillMaxSize().padding(pad)) {
-                if (useRail) NavigationRail(containerColor = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxHeight().statusBarsPadding()) { tabs.forEach { t -> val sel = dest?.hasRoute(t.route::class) == true; NavigationRailItem(sel, { go(t.route) }, { TabIcon(t, sel, active) }, label = { Text(t.label) }, modifier = Modifier.testTag(t.tag)) } }
+                if (useRail) NavigationRail(containerColor = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxHeight().statusBarsPadding()) { NAV_TABS.forEach { t -> val sel = dest?.hasRoute(t.route::class) == true; NavigationRailItem(sel, { go(t.route) }, { TabIcon(t, sel, active) }, label = { Text(t.label) }, modifier = Modifier.testTag(t.tag)) } }
                 Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    TunerTopBarHeader("三星净化", "One UI 8.5+ 免 Root 可逆净化台", st.preferences.themeMode, vm::setThemeMode)
-                    OutcomeBannerCard(st.latestOutcome, vm::dismissOutcomeBanner)
+                    TunerTopBarHeader("三星净化", "One UI 8.5+ 免 Root 可逆净化台", st.preferences.themeMode, vm::setThemeMode); OutcomeBannerCard(st.latestOutcome, vm::dismissOutcomeBanner)
                     Box(Modifier.weight(1f).widthIn(max = 760.dp)) {
                         NavHost(nav, startDestination = OverviewRoute) {
-                            composable<OverviewRoute> {
-                                val thermal by vm.thermalState.collectAsStateWithLifecycle()
-                                OverviewScreen(st, thermal, vm::refreshThermalOnly, { vm.refreshAll(true) }, vm::enableDeepPowerSaving, vm::undoAllApplied, vm::syncPreExistingChangesToLedger, vm::applyPreset, { go(SettingsRoute) }, { go(BackgroundRoute) }, { go(ComponentsRoute) }, { go(HistoryRoute) })
-                            }
-                            composable<SettingsRoute> { SystemSettingsScreen(st, vm::setSettingSubcategoryFilter, vm::applySystemSetting, vm::restoreSettingDefault, vm::toggleSmartManagerFeature, vm::undoSnapshot) }
+                            composable<OverviewRoute> { val th by vm.thermalState.collectAsStateWithLifecycle(); OverviewScreen(st, th, vm::refreshThermalOnly, { vm.refreshAll(true) }, vm::enableDeepPowerSaving, vm::undoAllApplied, vm::syncPreExistingChangesToLedger, vm::applyPreset, { go(SettingsRoute) }, { go(BackgroundRoute) }, { go(ComponentsRoute) }, { go(HistoryRoute) }) }
+                            composable<SettingsRoute> { SystemSettingsScreen(st, vm::setSettingSubcategoryFilter, vm::applySystemSetting, vm::restoreSettingDefault, vm::toggleSmartManagerFeature, vm::undoSnapshot, vm::setAutoLockSettings) }
                             composable<BackgroundRoute> { BackgroundAppsScreen(st, vm::setAppSearchQuery, vm::setAppFilter, vm::toggleBackgroundRestriction, vm::toggleClipboardPermission, vm::batchRestrictThirdPartyClipboard, vm::setNetworkMode, vm::toggleGlobalDataSaver, vm::forceStopApp) }
                             composable<ComponentsRoute> { BloatTelemetryScreen(st, vm::setComponentSearchQuery, vm::setOnlyShowInstalled, vm::disableBloatware, vm::disableTelemetry, vm::restorePackageComponent, vm::disableShakeAd, vm::restoreShakeAd, vm::undoSnapshot, vm::batchDisableSafeBloatware, vm::batchDisableSafeTelemetry, vm::batchDisableHighRiskShakeAds) }
                             composable<HistoryRoute> { UndoHistoryScreen(st, vm::undoSnapshot, vm::redoSnapshot, vm::undoAllApplied, vm::syncPreExistingChangesToLedger, vm::exportUndoScript, vm::clearUndoneHistory) }

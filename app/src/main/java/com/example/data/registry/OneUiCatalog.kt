@@ -104,10 +104,15 @@ object OneUiCatalog {
     )
 
     val shakeAdSdkSignatures: List<AdSdkSignature> = listOf(
-        "com.bytedance.sdk.openadsdk" to "穿山甲广告 SDK", "com.qq.e.ads" to "优量汇 (广点通) SDK", "com.kwad.sdk" to "快手联盟广告 SDK",
-        "com.baidu.mobads" to "百度百青藤广告 SDK", "com.sigmob" to "Sigmob 广告 SDK", "com.beizi" to "倍孜 (BeiZi) 摇一摇广告 SDK",
-        "com.jd.ad" to "京东开屏广告 SDK", "com.anythink" to "TopOn 聚合广告 SDK", "com.mbridge" to "Mintegral 广告 SDK",
-        "com.tanx" to "阿里 Tanx 广告 SDK", "com.huawei.hms.ads" to "华为鲸鸿动能 SDK", "com.vivo.mobilead" to "vivo 广告 SDK", "com.opos.mobad" to "OPPO 广告 SDK"
+        "com.baidu.tieba.ad" to "贴吧自研广告组件", "com.baidu.tieba.splash" to "贴吧开屏/摇一摇广告", "com.baidu.tbadk" to "百度 TBAdK 广告引擎",
+        "com.baidu.mobad" to "百度百青藤广告 SDK", "com.baidu.unionads" to "百度联盟广告 SDK",
+        "com.bytedance.sdk.openadsdk" to "穿山甲广告 SDK", "com.bytedance.pangle" to "穿山甲 Pangle 广告插件", "com.bytedance.sdk.dp" to "字节聚合广告 SDK", "com.ss.android.ad" to "巨量引擎广告组件",
+        "com.qq.e." to "优量汇 (广点通) SDK", "com.kwad.sdk" to "快手联盟广告 SDK", "com.kuaishou.ad" to "快手开屏广告组件",
+        "com.sigmob" to "Sigmob 广告 SDK", "com.beizi" to "倍孜 (BeiZi) 摇一摇广告 SDK", "com.jd.ad" to "京东开屏广告 SDK",
+        "com.anythink" to "TopOn 聚合广告 SDK", "com.mbridge" to "Mintegral 广告 SDK", "com.tanx" to "阿里 Tanx 广告 SDK",
+        "com.alimm.tanx" to "阿里妈妈 Tanx 摇一摇 SDK", "com.octopus.ad" to "章鱼摇一摇广告 SDK", "com.windmill.sdk" to "ToBid/Windmill 广告 SDK",
+        "com.tobid" to "ToBid 聚合广告 SDK", "com.fusion.ad" to "Fusion 聚合广告 SDK", "com.huawei.hms.ads" to "华为鲸鸿动能 SDK",
+        "com.vivo.mobilead" to "vivo 广告 SDK", "com.opos.mobad" to "OPPO 广告 SDK"
     ).map { AdSdkSignature(it.first, it.second) }
 
     val smartManagerFeatures: List<SmartManagerFeatureDef> = listOf(

@@ -23,14 +23,13 @@ import com.example.data.engine.OperationActionOutcome
 import com.example.data.local.ThemeModePreference
 import com.example.shizuku.ShizukuBridge
 
+private val BadgeShape = RoundedCornerShape(8.dp); private val CardShape = RoundedCornerShape(18.dp); private val BannerShape = RoundedCornerShape(16.dp); private val FieldShape = RoundedCornerShape(14.dp)
+
 fun copyTextToClipboard(context: Context, label: String, text: String) { (context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)?.setPrimaryClip(ClipData.newPlainText(label, text)); Toast.makeText(context, "已复制：$label", Toast.LENGTH_SHORT).show() }
 fun openAppDetailsSettings(context: Context, pkg: String) = runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", pkg, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 fun openWriteSettingsPermission(context: Context) = runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.fromParts("package", context.packageName, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 fun openDeveloperOptions(context: Context) { runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } } }
-fun openShizukuApp(context: Context) {
-    val i = context.packageManager.getLaunchIntentForPackage(ShizukuBridge.SHIZUKU_PACKAGE)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    if (i != null) runCatching { context.startActivity(i) }.onFailure { Toast.makeText(context, "无法启动 Shizuku 应用", Toast.LENGTH_SHORT).show() } else Toast.makeText(context, "本机未检测到 Shizuku，请先安装后再打开", Toast.LENGTH_SHORT).show()
-}
+fun openShizukuApp(context: Context) { val i = context.packageManager.getLaunchIntentForPackage(ShizukuBridge.SHIZUKU_PACKAGE)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); if (i != null) runCatching { context.startActivity(i) }.onFailure { Toast.makeText(context, "无法启动 Shizuku 应用", Toast.LENGTH_SHORT).show() } else Toast.makeText(context, "本机未检测到 Shizuku，请先安装后再打开", Toast.LENGTH_SHORT).show() }
 fun openSamsungSmartManager(context: Context) {
     val pm = context.packageManager
     val list = buildList {
@@ -43,47 +42,36 @@ fun openSamsungSmartManager(context: Context) {
 }
 
 @Composable fun TunerIconLabel(icon: ImageVector, text: String, iconSize: Dp = 16.dp) { Icon(icon, null, Modifier.size(iconSize)); Spacer(Modifier.width(5.dp)); Text(text) }
-@Composable fun TunerBadge(text: String, accent: Color, modifier: Modifier = Modifier) = Surface(modifier, shape = RoundedCornerShape(8.dp), color = accent.copy(alpha = 0.14f)) { Text(text, style = MaterialTheme.typography.labelSmall, color = accent, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) }
-@Composable fun TunerCard(highlighted: Boolean = false, accentOverride: Color? = null, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) = Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, accentOverride ?: if (highlighted) MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))) { Column(Modifier.padding(14.dp), content = content) }
+@Composable fun TunerBadge(text: String, accent: Color, modifier: Modifier = Modifier) = Box(modifier.background(accent.copy(alpha = 0.14f), BadgeShape).padding(horizontal = 8.dp, vertical = 4.dp)) { Text(text, style = MaterialTheme.typography.labelSmall, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+@Composable fun TunerCard(highlighted: Boolean = false, accentOverride: Color? = null, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) = Surface(modifier.fillMaxWidth(), shape = CardShape, color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, accentOverride ?: if (highlighted) MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))) { Column(Modifier.padding(14.dp), content = content) }
 @Composable fun TunerSegmentedTabs(items: List<Triple<ImageVector, String, String>>, selected: Int, onSelect: (Int) -> Unit) = SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) { items.forEachIndexed { i, (ic, lb, tag) -> SegmentedButton(selected == i, { onSelect(i) }, SegmentedButtonDefaults.itemShape(i, items.size), icon = { Icon(ic, null, Modifier.size(16.dp)) }, modifier = Modifier.testTag(tag)) { Text(lb, maxLines = 1) } } }
-@Composable fun TunerSearchField(value: String, onValueChange: (String) -> Unit, placeholder: String, tag: String, modifier: Modifier = Modifier) = OutlinedTextField(value, onValueChange, placeholder = { Text(placeholder) }, leadingIcon = { Icon(Icons.Rounded.Search, "搜索") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag(tag))
-@Composable fun PreExistingSyncBanner(count: Int, title: String, subtitle: String, btnLabel: String, tag: String, onSync: () -> Unit, modifier: Modifier = Modifier) {
-    if (count > 0) Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.62f), border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f))) {
-        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Column(Modifier.weight(1f)) { Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface); Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            Spacer(Modifier.width(8.dp)); FilledTonalButton(onSync, Modifier.testTag(tag)) { TunerIconLabel(Icons.Rounded.Sync, btnLabel) }
-        }
-    }
-}
+@Composable fun TunerSearchField(value: String, onValueChange: (String) -> Unit, placeholder: String, tag: String, modifier: Modifier = Modifier) = OutlinedTextField(value, onValueChange, placeholder = { Text(placeholder) }, leadingIcon = { Icon(Icons.Rounded.Search, "搜索") }, singleLine = true, shape = FieldShape, modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag(tag))
+@Composable fun PreExistingSyncBanner(count: Int, title: String, subtitle: String, btnLabel: String, tag: String, onSync: () -> Unit, modifier: Modifier = Modifier) { if (count > 0) Surface(modifier.fillMaxWidth(), shape = CardShape, color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.62f), border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f))) { Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Column(Modifier.weight(1f)) { Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface); Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }; Spacer(Modifier.width(8.dp)); FilledTonalButton(onSync, Modifier.testTag(tag)) { TunerIconLabel(Icons.Rounded.Sync, btnLabel) } } } }
 @Composable fun EmptyPlaceholderBox(title: String, subtitle: String, icon: ImageVector = Icons.Rounded.Apps) = Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) { Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(48.dp)); Spacer(Modifier.height(12.dp)); Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface); Spacer(Modifier.height(4.dp)); Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-
 private fun ThemeModePreference.iconAndShort() = when (this) { ThemeModePreference.SYSTEM -> Icons.Rounded.SettingsSuggest to "跟随"; ThemeModePreference.DARK -> Icons.Rounded.DarkMode to "深色"; ThemeModePreference.LIGHT -> Icons.Rounded.LightMode to "浅色" }
 
-@Composable
-fun TunerTopBarHeader(title: String, subtitle: String, themeMode: ThemeModePreference, onSelectThemeMode: (ThemeModePreference) -> Unit, modifier: Modifier = Modifier) {
+@Composable fun TunerTopBarHeader(title: String, subtitle: String, themeMode: ThemeModePreference, onSelectThemeMode: (ThemeModePreference) -> Unit, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }; val (mIcon, mShort) = themeMode.iconAndShort()
-    val grad = Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f), MaterialTheme.colorScheme.surface))
-    Row(modifier.fillMaxWidth().background(grad).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+    val c1 = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f); val c2 = MaterialTheme.colorScheme.surface
+    val grad = remember(c1, c2) { Brush.horizontalGradient(listOf(c1, c2)) }
+    Row(modifier.fillMaxWidth().background(grad).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
             Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Shield, "三星净化徽标", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp)) }
             Spacer(Modifier.width(12.dp)); Column { Text(title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         Box {
-            Surface(onClick = { open = true }, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)), modifier = Modifier.testTag("theme_cycle_button")) {
-                Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) { Icon(mIcon, "界面主题：${themeMode.labelZh}", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text(mShort, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            }
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }) { ThemeModePreference.entries.forEach { o -> DropdownMenuItem({ Text(o.labelZh) }, { onSelectThemeMode(o); open = false }, leadingIcon = { Icon(o.iconAndShort().first, null) }, trailingIcon = if (themeMode == o) ({ Icon(Icons.Rounded.Check, "已选中", tint = MaterialTheme.colorScheme.primary) }) else null, modifier = Modifier.testTag("theme_option_${o.name.lowercase()}")) } }
+            Surface(onClick = { open = true }, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)), modifier = Modifier.testTag("theme_cycle_button")) { Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) { Icon(mIcon, "界面主题：${themeMode.labelZh}", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text(mShort, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
+            DropdownMenu(open, { open = false }) { ThemeModePreference.entries.forEach { o -> DropdownMenuItem({ Text(o.labelZh) }, { onSelectThemeMode(o); open = false }, leadingIcon = { Icon(o.iconAndShort().first, null) }, trailingIcon = if (themeMode == o) ({ Icon(Icons.Rounded.Check, "已选中", tint = MaterialTheme.colorScheme.primary) }) else null, modifier = Modifier.testTag("theme_option_${o.name.lowercase()}")) } }
         }
     }
 }
 
-@Composable
-fun OutcomeBannerCard(outcome: OperationActionOutcome?, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+@Composable fun OutcomeBannerCard(outcome: OperationActionOutcome?, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
     AnimatedVisibility(visible = outcome != null, modifier = modifier) {
         outcome?.let { item ->
             val accent = if (item.success) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error
-            Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), shape = RoundedCornerShape(16.dp), color = if (item.success) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer, border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))) {
+            Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), shape = BannerShape, color = if (item.success) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer, border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))) {
                 Column(Modifier.padding(12.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Icon(if (item.success) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber, null, tint = accent, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
@@ -92,9 +80,7 @@ fun OutcomeBannerCard(outcome: OperationActionOutcome?, onDismiss: () -> Unit, m
                     }
                     item.adbCommandPreview?.takeIf { it.isNotBlank() }?.let { cmd ->
                         Spacer(Modifier.height(6.dp))
-                        Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f), onClick = { copyTextToClipboard(ctx, "ADB 指令", cmd) }) {
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) { Text(cmd, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis); Spacer(Modifier.width(8.dp)); Icon(Icons.Rounded.ContentCopy, "复制指令", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp)) }
-                        }
+                        Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f), onClick = { copyTextToClipboard(ctx, "ADB 指令", cmd) }) { Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) { Text(cmd, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis); Spacer(Modifier.width(8.dp)); Icon(Icons.Rounded.ContentCopy, "复制指令", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp)) } }
                     }
                 }
             }
@@ -102,10 +88,7 @@ fun OutcomeBannerCard(outcome: OperationActionOutcome?, onDismiss: () -> Unit, m
     }
 }
 
-@Composable
-fun UndoScriptExportDialog(scriptText: String?, onDismiss: () -> Unit) {
+@Composable fun UndoScriptExportDialog(scriptText: String?, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
-    if (scriptText != null) AlertDialog(onDismissRequest = onDismiss, title = { Text("ADB / Shell 可逆还原脚本") },
-        text = { Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) { Text(scriptText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.verticalScroll(rememberScrollState()).padding(12.dp)) } },
-        confirmButton = { Button({ copyTextToClipboard(ctx, "可逆还原脚本", scriptText) }) { Text("复制完整脚本") } }, dismissButton = { TextButton(onDismiss) { Text("关闭") } })
+    if (scriptText != null) AlertDialog(onDismiss, { Button({ copyTextToClipboard(ctx, "可逆还原脚本", scriptText) }) { Text("复制完整脚本") } }, dismissButton = { TextButton(onDismiss) { Text("关闭") } }, title = { Text("ADB / Shell 可逆还原脚本") }, text = { Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) { Text(scriptText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.verticalScroll(rememberScrollState()).padding(12.dp)) } })
 }

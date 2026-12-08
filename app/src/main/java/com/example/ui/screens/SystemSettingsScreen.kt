@@ -22,23 +22,25 @@ import com.example.ui.components.*
 fun SystemSettingsScreen(
     uiState: TunerUiState, onSelectSubcategory: (SettingSubcategory?) -> Unit,
     onApplySetting: (SystemSettingDefinition, String) -> Unit, onRestoreSettingDefault: (SystemSettingDefinition) -> Unit,
-    onToggleSmartManagerFeature: (SmartManagerFeatureState, Boolean) -> Unit, onUndoSnapshot: (Long) -> Unit, modifier: Modifier = Modifier
+    onToggleSmartManagerFeature: (SmartManagerFeatureState, Boolean) -> Unit, onUndoSnapshot: (Long) -> Unit,
+    onToggleAutoLock: (Boolean) -> Unit, modifier: Modifier = Modifier
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }; val ctx = LocalContext.current
     val filtered = remember(uiState.systemSettings, uiState.selectedSettingSubcategory) { uiState.systemSettings.filter { uiState.selectedSettingSubcategory == null || it.definition.subcategory == uiState.selectedSettingSubcategory } }
     Column(modifier.fillMaxSize()) {
         TunerSegmentedTabs(listOf(Triple(Icons.Rounded.Tune, "系统设置微调", "tab_system_settings"), Triple(Icons.Rounded.Security, "智能管理器 (${uiState.smartManagerFeatures.size})", "tab_smart_manager")), tab) { tab = it }
         if (tab == 0) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(uiState.selectedSettingSubcategory == null, { onSelectSubcategory(null) }, { Text("全部 (${uiState.systemSettings.size})") }, modifier = Modifier.testTag("settings_filter_all"))
                 SettingSubcategory.entries.forEach { c -> FilterChip(uiState.selectedSettingSubcategory == c, { onSelectSubcategory(c) }, { Text(c.labelZh) }, modifier = Modifier.testTag("settings_filter_${c.name.lowercase()}")) }
             }
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(filtered, key = { it.definition.id }) { st -> SystemSettingCard(st, { onApplySetting(st.definition, it) }, { st.appliedSnapshotId?.let(onUndoSnapshot) }, { onRestoreSettingDefault(st.definition) }) }
-                item { Spacer(Modifier.height(12.dp)) }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f), RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Column(Modifier.weight(1f)) { Text("防系统重置锁固守护 (0.5x 动画等)", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface); Text("重返应用时若检测到系统/省电模式重置了已设参数，自动重新应用并锁固。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Spacer(Modifier.width(8.dp)); Switch(uiState.preferences.autoLockSettings, onToggleAutoLock, Modifier.testTag("auto_lock_settings_switch"))
             }
-        } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { items(filtered, key = { it.definition.id }, contentType = { "setting" }) { st -> SystemSettingCard(st, { onApplySetting(st.definition, it) }, { st.appliedSnapshotId?.let(onUndoSnapshot) }, { onRestoreSettingDefault(st.definition) }) } }
+        } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item(key = "sm_hdr", contentType = "header") {
                 Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f), border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))) {
                     Column(Modifier.padding(14.dp)) {
                         Text("国行三星智能管理器 (Smart Manager) 独立分控", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
@@ -47,17 +49,16 @@ fun SystemSettingsScreen(
                     }
                 }
             }
-            items(uiState.smartManagerFeatures, key = { it.definition.id }) { f -> SmartManagerCard(f, { onToggleSmartManagerFeature(f, it) }, { f.appliedSnapshotId?.let(onUndoSnapshot) }) }
+            items(uiState.smartManagerFeatures, key = { it.definition.id }, contentType = { "smart" }) { f -> SmartManagerCard(f, { onToggleSmartManagerFeature(f, it) }, { f.appliedSnapshotId?.let(onUndoSnapshot) }) }
         }
     }
 }
 
-@Composable
-private fun SmartManagerCard(f: SmartManagerFeatureState, onToggle: (Boolean) -> Unit, onUndo: () -> Unit) {
+@Composable private fun SmartManagerCard(f: SmartManagerFeatureState, onToggle: (Boolean) -> Unit, onUndo: () -> Unit) {
     val d = f.definition; val hasSnap = f.appliedSnapshotId != null; val isMod = hasSnap || f.isModifiedOutsideDb
     TunerCard(highlighted = isMod) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Column(Modifier.weight(1f)) { Text(d.titleZh, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface); Spacer(Modifier.height(2.dp)); Text(f.rawValueLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+            Column(Modifier.weight(1f)) { Text(d.titleZh, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface); Text(f.rawValueLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
             Spacer(Modifier.width(12.dp)); Switch(f.isCurrentlyEnabled, onToggle, Modifier.testTag("sm_switch_${d.id}"))
         }
         Spacer(Modifier.height(6.dp)); Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { TunerBadge(d.controlType.labelZh, MaterialTheme.colorScheme.primary); TunerBadge(d.riskLevel.labelZh, if (d.riskLevel == ComponentRiskLevel.SAFE) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary) }
@@ -67,8 +68,7 @@ private fun SmartManagerCard(f: SmartManagerFeatureState, onToggle: (Boolean) ->
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SystemSettingCard(s: LiveSystemSettingState, onOpt: (String) -> Unit, onUndo: () -> Unit, onDef: () -> Unit) {
+@Composable private fun SystemSettingCard(s: LiveSystemSettingState, onOpt: (String) -> Unit, onUndo: () -> Unit, onDef: () -> Unit) {
     val d = s.definition; val pre = s.isDifferentFromDefault && !s.isModifiedByUser
     TunerCard(highlighted = s.isActiveOrModified) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
@@ -76,9 +76,9 @@ private fun SystemSettingCard(s: LiveSystemSettingState, onOpt: (String) -> Unit
             TunerBadge(when { pre -> "本机已生效 (含重装前)"; d.supportsDirectSystemWrite -> "支持系统直写"; else -> "Shizuku / ADB" }, if (pre || d.supportsDirectSystemWrite) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary)
         }
         Spacer(Modifier.height(4.dp)); Text("${d.namespace.cliName}.${d.key} · 当前读取值: ${s.currentValue.ifBlank { "(空)" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-        Spacer(Modifier.height(6.dp)); Text(d.descriptionZh, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant); Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(6.dp)); Text(d.descriptionZh, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant); Spacer(Modifier.height(8.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { d.options.forEach { o -> FilterChip(s.currentValue == o.value, { onOpt(o.value) }, { Text(o.labelZh) }, modifier = Modifier.testTag("setting_${d.id}_${o.value}")) } }
-        if (s.isModifiedByUser && s.appliedSnapshotId != null) { Spacer(Modifier.height(10.dp)); OutlinedButton(onUndo, Modifier.fillMaxWidth().testTag("undo_setting_${d.id}")) { TunerIconLabel(Icons.AutoMirrored.Rounded.Undo, "撤销修改并恢复原值") } }
-        else if (s.isDifferentFromDefault) { Spacer(Modifier.height(10.dp)); OutlinedButton(onDef, Modifier.fillMaxWidth().testTag("restore_default_setting_${d.id}")) { TunerIconLabel(Icons.AutoMirrored.Rounded.Undo, "恢复系统默认 (${d.defaultFallbackValue.ifBlank { "默认" }})") } }
+        if (s.isModifiedByUser && s.appliedSnapshotId != null) { Spacer(Modifier.height(8.dp)); OutlinedButton(onUndo, Modifier.fillMaxWidth().testTag("undo_setting_${d.id}")) { TunerIconLabel(Icons.AutoMirrored.Rounded.Undo, "撤销修改并恢复原值") } }
+        else if (s.isDifferentFromDefault) { Spacer(Modifier.height(8.dp)); OutlinedButton(onDef, Modifier.fillMaxWidth().testTag("restore_default_setting_${d.id}")) { TunerIconLabel(Icons.AutoMirrored.Rounded.Undo, "恢复系统默认 (${d.defaultFallbackValue.ifBlank { "默认" }})") } }
     }
 }

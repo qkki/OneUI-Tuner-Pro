@@ -75,7 +75,7 @@ class ExampleRobolectricTest {
         )
 
         assertTrue(
-            repository.toggleNetworkRestriction("com.example.demo", "示例应用", 10234, true).success
+            repository.setAppNetworkMode("com.example.demo", "示例应用", 10234, com.example.data.engine.AppNetworkMode.RESTRICT_BACKGROUND).success
         )
 
         assertTrue(
@@ -287,5 +287,123 @@ class ExampleRobolectricTest {
         assertTrue(second.success)
         assertEquals(1, repository.activeSnapshots.first().size)
     }
+
+    @Test
+    fun `normalizes 0_5x animation scale formats and detects overnight system drift`() = runTest {
+        assertEquals("0.5", DeviceInspector.normalizeSettingValue("window_animation_scale", "0.50"))
+        assertEquals("0.5", DeviceInspector.normalizeSettingValue("transition_animation_scale", ".5"))
+        assertEquals("1.0", DeviceInspector.normalizeSettingValue("animator_duration_scale", "1"))
+        assertEquals("0.0", DeviceInspector.normalizeSettingValue("window_animation_scale", "0"))
+        assertTrue(com.example.data.local.TunerPreferences().autoLockSettings)
+
+        android.provider.Settings.Global.putString(context.contentResolver, "window_animation_scale", "0.50")
+        val inspector = DeviceInspector(context)
+        val initialStates = inspector.inspectSystemSettings(emptyMap())
+        val winSetting = initialStates.first { it.definition.id == "window_anim_scale" }
+        assertEquals("0.5", winSetting.currentValue)
+        assertTrue(winSetting.isDifferentFromDefault)
+
+        assertTrue(repository.applySystemSetting(winSetting.definition, "0.5").success)
+        val activeSnaps = repository.activeSnapshots.first()
+
+        // Simulate One UI / Power Saver overnight reset back to 1.0
+        android.provider.Settings.Global.putString(context.contentResolver, "window_animation_scale", "1")
+        val driftedStates = inspector.inspectSystemSettings(
+            activeSnaps.associate { it.operationKey to it.id }
+        )
+        val driftedWin = driftedStates.first { it.definition.id == "window_anim_scale" }
+        assertEquals("1.0", driftedWin.currentValue)
+        assertEquals(
+            "0.5",
+            DeviceInspector.normalizeSettingValue(
+                driftedWin.definition.key,
+                activeSnaps.first { it.operationKey == "setting:global:window_animation_scale" }.appliedValue
+            )
+        )
+        // Without Shizuku/WRITE_SECURE_SETTINGS in Robolectric, verifyAndLockDriftedSettings safely returns 0 without crashing
+        assertEquals(0, repository.verifyAndLockDriftedSettings(activeSnaps, driftedStates, emptyList()))
+    }
+
+    @Test
+    fun `tieba shake ad detects over 40 components excludes launcher and requires full disablement`() = runTest {
+        val pkg = "com.baidu.tieba"
+        val launcher = "$pkg.MainActivity"
+        val adActivities = (1..15).map { android.content.pm.ActivityInfo().apply { packageName = pkg; name = "com.baidu.tieba.ad.SplashAdActivity$it" } } +
+            (1..12).map { android.content.pm.ActivityInfo().apply { packageName = pkg; name = "com.baidu.tbadk.core.AdActivity$it" } } +
+            (1..10).map { android.content.pm.ActivityInfo().apply { packageName = pkg; name = "com.baidu.mobads.sdk.api.MobRewardVideoActivity$it" } } +
+            (1..8).map { android.content.pm.ActivityInfo().apply { packageName = pkg; name = "com.bytedance.sdk.openadsdk.stub.activity.StubActivity$it" } } +
+            listOf(android.content.pm.ActivityInfo().apply { packageName = pkg; name = launcher })
+
+        val pi = android.content.pm.PackageInfo().apply {
+            packageName = pkg
+            activities = adActivities.toTypedArray()
+            requestedPermissions = arrayOf("android.permission.HIGH_SAMPLING_RATE_SENSORS")
+        }
+        val pm = context.packageManager
+        val detected = DeviceInspector(context).detectShakeAdFromPkgInfo(
+            pm = pm,
+            ci = pi,
+            pkg = pkg,
+            label = "百度贴吧",
+            perms = pi.requestedPermissions!!,
+            launcherComponents = setOf(launcher)
+        )!!
+        assertEquals(ShakeAdRiskTier.HIGH, detected.riskTier)
+        assertEquals(45, detected.matchedAdComponents.size)
+        assertTrue(launcher !in detected.matchedAdComponents)
+        assertTrue("贴吧自研广告组件" in detected.detectedSdks)
+        assertTrue("百度 TBAdK 广告引擎" in detected.detectedSdks)
+        assertTrue("百度百青藤广告 SDK" in detected.detectedSdks)
+        assertTrue("穿山甲广告 SDK" in detected.detectedSdks)
+        assertTrue(!detected.isDisabledByTuner)
+
+        // Partial component disable (only 1 of 45) must NOT report as disabled
+        val shadowPm = org.robolectric.Shadows.shadowOf(pm)
+        pm.setComponentEnabledSetting(
+            android.content.ComponentName(pkg, detected.matchedAdComponents.first()),
+            android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER,
+            0
+        )
+        val partialDetect = DeviceInspector(context).detectShakeAdFromPkgInfo(
+            pm = pm,
+            ci = pi,
+            pkg = pkg,
+            label = "百度贴吧",
+            perms = pi.requestedPermissions!!,
+            launcherComponents = setOf(launcher)
+        )!!
+        assertTrue(!partialDetect.isDisabledByTuner)
+
+        // All 45 disabled -> reports isDisabledByTuner = true
+        detected.matchedAdComponents.forEach {
+            pm.setComponentEnabledSetting(
+                android.content.ComponentName(pkg, it),
+                android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER,
+                0
+            )
+        }
+        val fullDetect = DeviceInspector(context).detectShakeAdFromPkgInfo(
+            pm = pm,
+            ci = pi,
+            pkg = pkg,
+            label = "百度贴吧",
+            perms = pi.requestedPermissions!!,
+            launcherComponents = setOf(launcher)
+        )!!
+        assertTrue(fullDetect.isDisabledByTuner)
+
+        // Repository generates chunked shell loops covering all 45 components + HIGH_SAMPLING_RATE_SENSORS + force-stop
+        val outcome = repository.disableShakeAdBehavior(detected)
+        assertTrue(outcome.success)
+        val cmd = outcome.adbCommandPreview.orEmpty()
+        assertTrue(cmd.contains("HIGH_SAMPLING_RATE_SENSORS ignore"))
+        assertTrue(cmd.contains("for c in "))
+        assertTrue(cmd.contains("SplashAdActivity15"))
+        assertTrue(cmd.contains("StubActivity8"))
+        assertTrue(cmd.contains("am force-stop com.baidu.tieba"))
+        assertTrue(!cmd.contains(launcher))
+        @Suppress("UNUSED_VARIABLE") val unused = shadowPm
+    }
 }
+
 

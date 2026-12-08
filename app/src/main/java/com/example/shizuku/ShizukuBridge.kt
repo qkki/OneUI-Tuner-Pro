@@ -22,24 +22,19 @@ class TunerShellService : ITunerShellService.Stub() {
     override fun exec(command: String): String = try {
         val p = ProcessBuilder("sh", "-c", command).redirectErrorStream(false).start()
         val timedOut = AtomicBoolean(false)
-        val watchdog = Thread { runCatching { Thread.sleep(12_000L); timedOut.set(true); if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) p.destroyForcibly() else p.destroy() } }.apply { isDaemon = true; start() }
+        val watchdog = Thread { runCatching { Thread.sleep(15_000L); timedOut.set(true); if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) p.destroyForcibly() else p.destroy() } }.apply { isDaemon = true; start() }
         var err = ""
         val errReader = Thread { err = runCatching { p.errorStream.bufferedReader().use(BufferedReader::readText) }.getOrDefault("") }.apply { start() }
         val out = runCatching { p.inputStream.bufferedReader().use(BufferedReader::readText) }.getOrDefault("")
-        errReader.join(2_000L)
-        val code = runCatching { p.waitFor() }.getOrDefault(-1)
-        watchdog.interrupt()
+        errReader.join(2_000L); val code = runCatching { p.waitFor() }.getOrDefault(-1); watchdog.interrupt()
         if (timedOut.get()) "-1\nTIMEOUT\n指令执行超时" else "$code\n$out\u0000$err"
     } catch (t: Throwable) { "-1\n\u0000${t.message ?: "Execution failed"}" }
 }
 
 class ShizukuBridge(private val context: Context) {
     companion object { const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"; private const val REQ_CODE = 1085 }
-    private val _status = MutableStateFlow(ShizukuStatus.NOT_INSTALLED)
-    val status: StateFlow<ShizukuStatus> = _status.asStateFlow()
-    private val bindMutex = Mutex()
-    @Volatile private var boundService: ITunerShellService? = null
-    @Volatile private var pendingBind: CompletableDeferred<ITunerShellService?>? = null
+    private val _status = MutableStateFlow(ShizukuStatus.NOT_INSTALLED); val status: StateFlow<ShizukuStatus> = _status.asStateFlow()
+    private val bindMutex = Mutex(); @Volatile private var boundService: ITunerShellService? = null; @Volatile private var pendingBind: CompletableDeferred<ITunerShellService?>? = null
     private val userServiceArgs by lazy { Shizuku.UserServiceArgs(ComponentName(context.packageName, TunerShellService::class.java.name)).daemon(false).processNameSuffix("tuner_shell").debuggable(BuildConfig.DEBUG).version(BuildConfig.VERSION_CODE) }
     private val serviceConn = object : ServiceConnection {
         override fun onServiceConnected(n: ComponentName?, s: IBinder?) { boundService = s?.let { ITunerShellService.Stub.asInterface(it) }; pendingBind?.complete(boundService); pendingBind = null }
