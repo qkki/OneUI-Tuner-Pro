@@ -12,11 +12,13 @@ import com.example.data.local.AppDatabase
 import com.example.data.local.OperationCategory
 import com.example.data.local.OperationStatus
 import com.example.data.registry.OneUiCatalog
+import com.example.shizuku.ShellExecutionResult
 import com.example.shizuku.ShizukuBridge
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -30,6 +32,8 @@ class ExampleRobolectricTest {
 
     private lateinit var context: Context
     private lateinit var db: AppDatabase
+    private lateinit var shizukuBridge: ShizukuBridge
+    private lateinit var inspector: DeviceInspector
     private lateinit var repository: TunerRepository
 
     @Before
@@ -38,17 +42,24 @@ class ExampleRobolectricTest {
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
             .allowMainThreadQueries()
             .build()
+        shizukuBridge = ShizukuBridge(context)
+        inspector = DeviceInspector(context)
         repository = TunerRepository(
             context = context,
             dao = db.operationSnapshotDao(),
-            shizukuBridge = ShizukuBridge(context),
-            inspector = DeviceInspector(context)
+            shizukuBridge = shizukuBridge,
+            inspector = inspector
         )
     }
 
     @After
     fun tearDown() {
+        shizukuBridge.setTestExecutorForUnitTest(null)
         db.close()
+    }
+
+    private fun enableAuthorizedShizukuForTest() {
+        shizukuBridge.setTestExecutorForUnitTest { ShellExecutionResult(0, "", "") }
     }
 
     @Test
@@ -58,7 +69,63 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `all eight tuning categories record reversible snapshots and undo cleanly`() = runTest {
+    fun `offline unauthorized mode blocks execution and undo without writing snapshots`() = runTest {
+        assertFalse(shizukuBridge.isReadyFast())
+
+        val settingDef = OneUiCatalog.systemSettings.first { it.id == "window_anim_scale" }
+        assertFalse(repository.applySystemSetting(settingDef, "0.5").success)
+        assertFalse(
+            repository.stopAndDisableComponent(
+                packageName = "com.sec.android.diagmonagent",
+                titleZh = "DiagMonAgent",
+                category = OperationCategory.CARRIER_TELEMETRY
+            ).success
+        )
+        assertFalse(repository.toggleBackgroundRestriction("com.example.demo", "示例应用", true).success)
+        assertFalse(repository.toggleClipboardPermission("com.example.demo", "示例应用", true).success)
+        assertFalse(
+            repository.setAppNetworkMode(
+                "com.example.demo",
+                "示例应用",
+                10234,
+                com.example.data.engine.AppNetworkMode.BLOCK_ALL
+            ).success
+        )
+        assertFalse(
+            repository.disableShakeAdBehavior(
+                DetectedShakeAdAppState(
+                    packageName = "com.example.adapp",
+                    appName = "开屏摇一摇应用",
+                    riskTier = ShakeAdRiskTier.HIGH,
+                    detectedSdks = listOf("穿山甲广告 SDK"),
+                    detectedSensorPermissions = listOf("HIGH_SAMPLING_RATE_SENSORS"),
+                    matchedAdComponents = listOf("com.bytedance.sdk.openadsdk.stub.activity.StubActivity"),
+                    isDisabledByTuner = false
+                )
+            ).success
+        )
+        assertFalse(repository.enableDeepPowerSaving(emptyList()).success)
+        assertFalse(repository.applyPreset(OneUiCatalog.presets.first().id).success)
+        assertFalse(repository.undoAllApplied().success)
+
+        // Room database must remain completely empty when Shizuku is unauthorized
+        assertEquals(0, repository.allSnapshots.first().size)
+        assertEquals(0, repository.activeSnapshots.first().size)
+    }
+
+    @Test
+    fun `offline overview inspection reads deterministic local info without appops leakage`() = runTest {
+        val bundle = inspector.inspectOfflineOverviewFast(emptyMap())
+        assertTrue(bundle.probe.disabledPackages.isEmpty())
+        assertTrue(bundle.probe.backgroundRestrictedPackages.isEmpty())
+        assertTrue(bundle.probe.clipboardRestrictedPackages.isEmpty())
+        assertTrue(bundle.settings.isNotEmpty())
+        assertFalse(com.example.data.local.TunerPreferences().showDetails)
+    }
+
+    @Test
+    fun `all tuning categories record reversible snapshots and undo cleanly when authorized`() = runTest {
+        enableAuthorizedShizukuForTest()
         val settingDef = OneUiCatalog.systemSettings.first { it.id == "window_anim_scale" }
         assertTrue(repository.applySystemSetting(settingDef, "0.5").success)
 
@@ -128,7 +195,6 @@ class ExampleRobolectricTest {
             "0.5"
         )
 
-        val inspector = DeviceInspector(context)
         val states = inspector.inspectSystemSettings(emptyMap())
         val animState = states.first { it.definition.id == "window_anim_scale" }
         assertTrue(animState.isDifferentFromDefault)
@@ -154,7 +220,7 @@ class ExampleRobolectricTest {
 
     @Test
     fun `detects headless systemhelper anti-fraud plugins and disables reversibly`() = runTest {
-        val inspector = DeviceInspector(context)
+        enableAuthorizedShizukuForTest()
         val probe = com.example.data.engine.LiveSystemAuditProbe(
             allInstalledPackages = setOf("com.android.systemhelper", "com.vendor.custom.systemhelper")
         )
@@ -176,6 +242,7 @@ class ExampleRobolectricTest {
 
     @Test
     fun `three-mode network permission switches between block-all, restrict-background, and allow reversibly`() = runTest {
+        enableAuthorizedShizukuForTest()
         val pkg = "com.example.chat"
         val uid = 10345
         val blockRes = repository.setAppNetworkMode(pkg, "测试应用", uid, com.example.data.engine.AppNetworkMode.BLOCK_ALL)
@@ -211,7 +278,6 @@ class ExampleRobolectricTest {
         assertEquals(38.0f, DeviceInspector.parseThermalTemp("38")!!, 0.01f)
         assertEquals(null, DeviceInspector.parseThermalTemp("0"))
 
-        val inspector = DeviceInspector(context)
         val diag = inspector.analyzeHeatingDiagnostics(
             cpuTempC = 58.5f,
             motherboardTempC = 44.2f,
@@ -240,6 +306,7 @@ class ExampleRobolectricTest {
 
     @Test
     fun `deep power saving creates reversible snapshots for settings and draining apps`() = runTest {
+        enableAuthorizedShizukuForTest()
         val apps = listOf(
             com.example.data.engine.ManagedAppState(
                 packageName = "com.example.heavy",
@@ -265,6 +332,7 @@ class ExampleRobolectricTest {
 
     @Test
     fun `shake ad quotes dollar components, includes force-stop, and survives restore plus re-disable`() = runTest {
+        enableAuthorizedShizukuForTest()
         val app = DetectedShakeAdAppState(
             packageName = "com.example.shake",
             appName = "摇一摇测试",
@@ -290,6 +358,7 @@ class ExampleRobolectricTest {
 
     @Test
     fun `normalizes 0_5x animation scale formats and detects overnight system drift`() = runTest {
+        enableAuthorizedShizukuForTest()
         assertEquals("0.5", DeviceInspector.normalizeSettingValue("window_animation_scale", "0.50"))
         assertEquals("0.5", DeviceInspector.normalizeSettingValue("transition_animation_scale", ".5"))
         assertEquals("1.0", DeviceInspector.normalizeSettingValue("animator_duration_scale", "1"))
@@ -297,7 +366,6 @@ class ExampleRobolectricTest {
         assertTrue(com.example.data.local.TunerPreferences().autoLockSettings)
 
         android.provider.Settings.Global.putString(context.contentResolver, "window_animation_scale", "0.50")
-        val inspector = DeviceInspector(context)
         val initialStates = inspector.inspectSystemSettings(emptyMap())
         val winSetting = initialStates.first { it.definition.id == "window_anim_scale" }
         assertEquals("0.5", winSetting.currentValue)
@@ -320,12 +388,13 @@ class ExampleRobolectricTest {
                 activeSnaps.first { it.operationKey == "setting:global:window_animation_scale" }.appliedValue
             )
         )
-        // Without Shizuku/WRITE_SECURE_SETTINGS in Robolectric, verifyAndLockDriftedSettings safely returns 0 without crashing
-        assertEquals(0, repository.verifyAndLockDriftedSettings(activeSnaps, driftedStates, emptyList()))
+        // verifyAndLockDriftedSettings restores drifted value via authorized Shizuku
+        assertEquals(1, repository.verifyAndLockDriftedSettings(activeSnaps, driftedStates, emptyList()))
     }
 
     @Test
     fun `tieba shake ad detects over 40 components excludes launcher and requires full disablement`() = runTest {
+        enableAuthorizedShizukuForTest()
         val pkg = "com.baidu.tieba"
         val launcher = "$pkg.MainActivity"
         val adActivities = (1..15).map { android.content.pm.ActivityInfo().apply { packageName = pkg; name = "com.baidu.tieba.ad.SplashAdActivity$it" } } +
@@ -340,7 +409,7 @@ class ExampleRobolectricTest {
             requestedPermissions = arrayOf("android.permission.HIGH_SAMPLING_RATE_SENSORS")
         }
         val pm = context.packageManager
-        val detected = DeviceInspector(context).detectShakeAdFromPkgInfo(
+        val detected = inspector.detectShakeAdFromPkgInfo(
             pm = pm,
             ci = pi,
             pkg = pkg,
@@ -357,14 +426,12 @@ class ExampleRobolectricTest {
         assertTrue("穿山甲广告 SDK" in detected.detectedSdks)
         assertTrue(!detected.isDisabledByTuner)
 
-        // Partial component disable (only 1 of 45) must NOT report as disabled
-        val shadowPm = org.robolectric.Shadows.shadowOf(pm)
         pm.setComponentEnabledSetting(
             android.content.ComponentName(pkg, detected.matchedAdComponents.first()),
             android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER,
             0
         )
-        val partialDetect = DeviceInspector(context).detectShakeAdFromPkgInfo(
+        val partialDetect = inspector.detectShakeAdFromPkgInfo(
             pm = pm,
             ci = pi,
             pkg = pkg,
@@ -374,7 +441,6 @@ class ExampleRobolectricTest {
         )!!
         assertTrue(!partialDetect.isDisabledByTuner)
 
-        // All 45 disabled -> reports isDisabledByTuner = true
         detected.matchedAdComponents.forEach {
             pm.setComponentEnabledSetting(
                 android.content.ComponentName(pkg, it),
@@ -382,7 +448,7 @@ class ExampleRobolectricTest {
                 0
             )
         }
-        val fullDetect = DeviceInspector(context).detectShakeAdFromPkgInfo(
+        val fullDetect = inspector.detectShakeAdFromPkgInfo(
             pm = pm,
             ci = pi,
             pkg = pkg,
@@ -392,7 +458,6 @@ class ExampleRobolectricTest {
         )!!
         assertTrue(fullDetect.isDisabledByTuner)
 
-        // Repository generates chunked shell loops covering all 45 components + HIGH_SAMPLING_RATE_SENSORS + force-stop
         val outcome = repository.disableShakeAdBehavior(detected)
         assertTrue(outcome.success)
         val cmd = outcome.adbCommandPreview.orEmpty()
@@ -402,8 +467,36 @@ class ExampleRobolectricTest {
         assertTrue(cmd.contains("StubActivity8"))
         assertTrue(cmd.contains("am force-stop com.baidu.tieba"))
         assertTrue(!cmd.contains(launcher))
-        @Suppress("UNUSED_VARIABLE") val unused = shadowPm
+    }
+
+    @Test
+    fun `live shizuku binder resolves ready even when official package is absent or developer options hidden`() = runTest {
+        assertEquals(
+            com.example.shizuku.ShizukuStatus.READY,
+            ShizukuBridge.resolveStatus(binderAlive = true, permGranted = true, pkgInstalled = false)
+        )
+        assertEquals(
+            com.example.shizuku.ShizukuStatus.PERMISSION_REQUIRED,
+            ShizukuBridge.resolveStatus(binderAlive = true, permGranted = false, pkgInstalled = false)
+        )
+        assertEquals(
+            com.example.shizuku.ShizukuStatus.SERVICE_NOT_RUNNING,
+            ShizukuBridge.resolveStatus(binderAlive = false, permGranted = false, pkgInstalled = true)
+        )
+        assertEquals(
+            com.example.shizuku.ShizukuStatus.NOT_INSTALLED,
+            ShizukuBridge.resolveStatus(binderAlive = false, permGranted = false, pkgInstalled = false)
+        )
+
+        android.provider.Settings.Global.putString(context.contentResolver, "development_settings_enabled", "0")
+        android.provider.Settings.Global.putString(context.contentResolver, "adb_enabled", "1")
+        android.provider.Settings.Global.putString(context.contentResolver, "adb_wifi_enabled", "1")
+        val settings = inspector.inspectSystemSettings(emptyMap())
+        val devVisibility = settings.first { it.definition.id == "dev_settings_visibility" }
+        assertEquals("0", devVisibility.currentValue)
+        assertEquals(
+            com.example.shizuku.ShizukuStatus.READY,
+            ShizukuBridge.resolveStatus(binderAlive = true, permGranted = true, pkgInstalled = true)
+        )
     }
 }
-
-

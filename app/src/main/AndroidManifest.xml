@@ -15,8 +15,12 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
 
-        <!-- Shizuku rootless ADB privilege bridge -->
+        <!-- Shizuku / Sui rootless ADB privilege bridge -->
         <package android:name="moe.shizuku.privileged.api" />
+        <package android:name="moe.shizuku.plus" />
+        <package android:name="io.github.vvb2060.shizuku" />
+        <package android:name="rikka.sui" />
+        <package android:name="moe.shizuku.manager" />
 
         <!-- Chinese One UI 8.5+ Pre-installed Apps & Advertising/Push Components -->
         <package android:name="com.samsung.android.app.tips" />

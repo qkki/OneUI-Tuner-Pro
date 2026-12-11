@@ -18,9 +18,9 @@ import com.example.shizuku.ShizukuStatus
 import com.example.ui.components.*
 
 private val SETUP_STEPS = listOf(
-    "1" to ("开启开发者选项" to "打开系统「设置 → 关于手机 → 软件信息」，连续点击 7 次“编译编号”。"),
-    "2" to ("准备 Shizuku 免 Root 服务" to "安装并打开 Shizuku，按应用内引导通过「无线调试」配对并启动服务。"),
-    "3" to ("返回本应用自动进入" to "完成配置返回「三星净化」后，应用会自动识别并直接进入主界面。")
+    "1" to ("开启开发者选项（或保持隐藏留存 ADB）" to "若已通过 Shizuku「关闭开发者选项但保留 ADB/无线调试」，无需重新打开开发者选项，直接确保服务在运行即可。"),
+    "2" to ("准备 Shizuku / Sui 免 Root 服务" to "确保 Shizuku（含修改版/Sui）已启动；若已隐藏主包或仅开启无线调试，可直接点击下方重新检测实时通道。"),
+    "3" to ("授权并自动进入主界面" to "在 Shizuku 中开启对「三星净化」的授权后返回本页，应用将自动探测通道并直接进入主界面。")
 )
 
 @Composable fun EnvironmentCheckSplash(modifier: Modifier = Modifier) = Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.Center) {

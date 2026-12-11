@@ -14,8 +14,8 @@ android {
     applicationId = "com.aistudio.oneuituner.kxpzqm"
     minSdk = 24
     targetSdk = 36
-    versionCode = 13
-    versionName = "13.0"
+    versionCode = 15
+    versionName = "15.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

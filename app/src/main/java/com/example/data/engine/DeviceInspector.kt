@@ -56,7 +56,7 @@ class DeviceInspector(private val context: Context) {
     }
 
     suspend fun probeActiveSystemStateViaShizuku(shizukuBridge: ShizukuBridge): LiveSystemAuditProbe = withContext(Dispatchers.IO) {
-        if (shizukuBridge.refreshStatus() != ShizukuStatus.READY) return@withContext LiveSystemAuditProbe().also { cachedProbe = it }
+        if (!shizukuBridge.isReadyFast() && shizukuBridge.refreshStatus() != ShizukuStatus.READY) return@withContext LiveSystemAuditProbe().also { cachedProbe = it }
         val script = "echo ::D::; pm list packages -d; echo ::A::; pm list packages; echo ::B::; cmd appops query-op --user 0 RUN_ANY_IN_BACKGROUND ignore 2>/dev/null || cmd appops query-op RUN_ANY_IN_BACKGROUND ignore; echo ::C::; cmd appops query-op --user 0 READ_CLIPBOARD ignore 2>/dev/null || cmd appops query-op READ_CLIPBOARD ignore; echo ::S::; cmd appops query-op --user 0 BODY_SENSORS ignore 2>/dev/null; cmd appops query-op --user 0 ACTIVITY_RECOGNITION ignore 2>/dev/null; cmd appops query-op --user 0 HIGH_SAMPLING_RATE_SENSORS ignore 2>/dev/null; echo ::N::; cmd netpolicy list restrict-background-blacklist; echo ::W::; dumpsys deviceidle whitelist 2>/dev/null; echo ::F::; (dumpsys connectivity trafficcontroller 2>/dev/null | grep -A 25 'OEM_DENY_3' || dumpsys network_management 2>/dev/null | grep -A 25 'OEM_DENY_3')"
         val sec = splitSections(shizukuBridge.executeShell(script).stdout)
         val blocked = NUM_5_6_REGEX.findAll(sec["F"].orEmpty()).mapNotNull { it.groupValues[1].toIntOrNull() }.filter { it >= 10000 }.toSet()
@@ -74,21 +74,40 @@ class DeviceInspector(private val context: Context) {
     fun patchAppStopped(pkg: String) { cachedInventory = cachedInventory?.let { it.copy(launcherPackages = it.launcherPackages.map { a -> if (a.packageName == pkg) a.copy(isStopped = true, isRunningProcess = false) else a }) } }
     fun patchAfterSnapshotChange(e: OperationSnapshotEntity, isUndone: Boolean) { val k = e.operationKey; when { k.startsWith("pkg:") || k.startsWith("sm:") -> (if (k.startsWith("pkg:")) k.removePrefix("pkg:") else e.targetIdentifier).takeIf { it.contains('.') }?.let { patchProbePackageDisabled(it, !isUndone) }; k.startsWith("bg:") -> patchProbeAppOps(k.removePrefix("bg:"), "bg", !isUndone); k.startsWith("clip:") -> patchProbeAppOps(k.removePrefix("clip:"), "clip", !isUndone); k.startsWith("shake:") -> patchProbeAppOps(k.removePrefix("shake:"), "shake", !isUndone); k.startsWith("net:") && k != "net:global_data_saver" -> UID_REGEX.find(e.targetIdentifier)?.groupValues?.get(1)?.toIntOrNull()?.let { patchProbeNetworkMode(it, if (isUndone) AppNetworkMode.ALLOW else if (e.appliedValue == "block-all") AppNetworkMode.BLOCK_ALL else AppNetworkMode.RESTRICT_BACKGROUND) } } }
 
-    suspend fun inspectAllFast(activeSnapshotsByKey: Map<String, Long>, shizukuBridge: ShizukuBridge, forcePackageRescan: Boolean, activeNetworkModes: Map<String, AppNetworkMode> = emptyMap()) = withContext(Dispatchers.IO) {
+    suspend fun inspectAllFast(activeSnapshotsByKey: Map<String, Long>, shizukuBridge: ShizukuBridge, forcePackageRescan: Boolean, activeNetworkModes: Map<String, AppNetworkMode> = emptyMap(), shizukuReady: Boolean = shizukuBridge.isReadyFast()) = withContext(Dispatchers.IO) {
+        if (!shizukuReady) return@withContext inspectOfflineOverviewFast(activeSnapshotsByKey)
         val (probe, inv) = scanMutex.withLock { val need = forcePackageRescan || cachedInventory == null; val p = if (need) probeActiveSystemStateViaShizuku(shizukuBridge) else cachedProbe; p to if (need) scanFullInventoryOnce(p).also { cachedInventory = it } else cachedInventory!! }
-        if (forcePackageRescan) refreshLiveDisabledShakeSet(inv.shakeAds)
-        val settingsJob = async { inspectSystemSettings(activeSnapshotsByKey) }; val smJob = async { inspectSmartManagerFeatures(activeSnapshotsByKey, probe) }
-        FullInspectionBundle(
-            readDeviceProfile(), probe, settingsJob.await(), smJob.await(),
-            inv.launcherPackages.map { a ->
-                val bgId = activeSnapshotsByKey["bg:${a.packageName}"]; val clipId = activeSnapshotsByKey["clip:${a.packageName}"]; val netId = activeSnapshotsByKey["net:${a.packageName}"]
-                val mode = when { netId != null -> activeNetworkModes[a.packageName] ?: if (a.uid in probe.blockedNetworkUids) AppNetworkMode.BLOCK_ALL else AppNetworkMode.RESTRICT_BACKGROUND; a.uid in probe.blockedNetworkUids -> AppNetworkMode.BLOCK_ALL; a.uid in probe.networkRestrictedUids -> AppNetworkMode.RESTRICT_BACKGROUND; else -> AppNetworkMode.ALLOW }
-                a.copy(isBackgroundRestrictedByTuner = bgId != null || a.packageName in probe.backgroundRestrictedPackages, appliedSnapshotId = bgId, isClipboardRestrictedByTuner = clipId != null || a.packageName in probe.clipboardRestrictedPackages, clipboardSnapshotId = clipId, networkMode = mode, networkSnapshotId = netId)
-            }.sortedWith(APP_SORT),
-            inv.bloatBase.map { it.copy(isEnabled = it.isEnabled && it.packageName !in probe.disabledPackages, appliedSnapshotId = activeSnapshotsByKey["pkg:${it.packageName}"]) }.sortedWith(BLOAT_SORT),
-            rebindTelemetry(inv.telemetryBase, activeSnapshotsByKey, probe),
-            inv.shakeAds.map { a -> val s = activeSnapshotsByKey["shake:${a.packageName}"]; a.copy(isDisabledByTuner = s != null || a.packageName in liveDisabledShakePkgs || (a.matchedAdComponents.isEmpty() && a.packageName in probe.sensorRestrictedPackages), appliedSnapshotId = s) }.sortedWith(SHAKE_SORT)
-        )
+        coroutineScope {
+            val shakeJob = if (forcePackageRescan) async { refreshLiveDisabledShakeSet(inv.shakeAds) } else null
+            val settingsJob = async { inspectSystemSettings(activeSnapshotsByKey) }
+            val smJob = async { inspectSmartManagerFeatures(activeSnapshotsByKey, probe) }
+            shakeJob?.await()
+            FullInspectionBundle(
+                readDeviceProfile(), probe, settingsJob.await(), smJob.await(),
+                inv.launcherPackages.map { a ->
+                    val bgId = activeSnapshotsByKey["bg:${a.packageName}"]; val clipId = activeSnapshotsByKey["clip:${a.packageName}"]; val netId = activeSnapshotsByKey["net:${a.packageName}"]
+                    val mode = when { netId != null -> activeNetworkModes[a.packageName] ?: if (a.uid in probe.blockedNetworkUids) AppNetworkMode.BLOCK_ALL else AppNetworkMode.RESTRICT_BACKGROUND; a.uid in probe.blockedNetworkUids -> AppNetworkMode.BLOCK_ALL; a.uid in probe.networkRestrictedUids -> AppNetworkMode.RESTRICT_BACKGROUND; else -> AppNetworkMode.ALLOW }
+                    a.copy(isBackgroundRestrictedByTuner = bgId != null || a.packageName in probe.backgroundRestrictedPackages, appliedSnapshotId = bgId, isClipboardRestrictedByTuner = clipId != null || a.packageName in probe.clipboardRestrictedPackages, clipboardSnapshotId = clipId, networkMode = mode, networkSnapshotId = netId)
+                }.sortedWith(APP_SORT),
+                inv.bloatBase.map { it.copy(isEnabled = it.isEnabled && it.packageName !in probe.disabledPackages, appliedSnapshotId = activeSnapshotsByKey["pkg:${it.packageName}"]) }.sortedWith(BLOAT_SORT),
+                rebindTelemetry(inv.telemetryBase, activeSnapshotsByKey, probe),
+                inv.shakeAds.map { a -> val s = activeSnapshotsByKey["shake:${a.packageName}"]; a.copy(isDisabledByTuner = s != null || a.packageName in liveDisabledShakePkgs || (a.matchedAdComponents.isEmpty() && a.packageName in probe.sensorRestrictedPackages), appliedSnapshotId = s) }.sortedWith(SHAKE_SORT)
+            )
+        }
+    }
+
+    suspend fun inspectOfflineOverviewFast(activeSnapshotsByKey: Map<String, Long>): FullInspectionBundle = withContext(Dispatchers.IO) {
+        val pm = context.packageManager
+        val settingsJob = async { inspectSystemSettings(activeSnapshotsByKey) }
+        val smJob = async { inspectSmartManagerFeatures(activeSnapshotsByKey, LiveSystemAuditProbe()) }
+        val bloatJob = async { OneUiCatalog.bloatwareRegistry.map { e -> val (_, ai, en) = inspectPkgBasic(pm, e.packageName); DetectedBloatwareState(e.packageName, e.titleZh, null, e.category, e.riskLevel, e.descriptionZh, ai != null, en, true, false, if (ai != null) "已安装" else "未安装") } }
+        val telJob = async { OneUiCatalog.carrierTelemetryRegistry.map { e -> val (_, ai, en) = inspectPkgBasic(pm, e.packageName); DetectedTelemetryState(e.packageName, e.titleZh, e.carrierOrSourceZh, e.riskLevel, e.behaviorZh, ai != null, en, true, false, 0, 0) } }
+        val launcherCountApps = queryLauncherActivities(pm).mapNotNull { it.activityInfo }.distinctBy { it.packageName }.map { act ->
+            val ai = act.applicationInfo
+            val isSys = ai != null && (ai.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
+            ManagedAppState(act.packageName, act.packageName, ai?.uid ?: 0, isSys, false, false, false, false, false)
+        }
+        FullInspectionBundle(readDeviceProfile(), LiveSystemAuditProbe(), settingsJob.await(), smJob.await(), launcherCountApps, bloatJob.await(), telJob.await(), emptyList())
     }
 
     suspend fun inspectThermalDiagnostics(shizukuBridge: ShizukuBridge? = null, apps: List<ManagedAppState> = emptyList(), settings: List<LiveSystemSettingState> = emptyList(), smartManager: List<SmartManagerFeatureState> = emptyList(), activeTelemetryCount: Int = 0): ThermalDiagnosticSnapshot = withContext(Dispatchers.IO) {
@@ -103,14 +122,15 @@ class DeviceInspector(private val context: Context) {
     }
 
     private suspend fun readThermalZoneTempsFast(shizukuBridge: ShizukuBridge?): ThermalReading = thermalMutex.withLock {
-        val ready = shizukuBridge?.refreshStatus() == ShizukuStatus.READY; var n = cachedThermalNodes
+        val ready = shizukuBridge != null && (shizukuBridge.isReadyFast() || shizukuBridge.refreshStatus() == ShizukuStatus.READY); var n = cachedThermalNodes
         if (n == null && !directThermalChecked) { directThermalChecked = true; n = File("/sys/class/thermal").listFiles { f -> f.name.startsWith("thermal_zone") }?.mapNotNull { z -> runCatching { File(z, "type").readText().trim() }.getOrNull()?.takeIf { it.isNotEmpty() && parseThermalTemp(runCatching { File(z, "temp").readText() }.getOrNull()) != null }?.let { z.absolutePath to it } }?.let { matchThermalNodes(it, false) }?.also { cachedThermalNodes = it } }
-        if ((n == null || (n.viaShizuku && !ready) || (n.cpu == null && n.board == null && !n.viaShizuku)) && ready && shizukuBridge != null) {
+        val cur = n
+        if (ready && (cur == null || (cur.cpu == null && cur.board == null && !cur.viaShizuku))) {
             shizukuBridge.executeShell("for z in /sys/class/thermal/thermal_zone*; do t=\$(cat \"\$z/type\" 2>/dev/null); v=\$(cat \"\$z/temp\" 2>/dev/null); [ -n \"\$t\" ] && [ -n \"\$v\" ] && echo \"\$z|\$t|\$v\"; done").stdout.lineSequence().mapNotNull { l -> l.split('|').takeIf { it.size >= 3 && it[0].isNotBlank() && it[1].isNotBlank() && parseThermalTemp(it[2]) != null }?.let { it[0].trim() to it[1].trim() } }.toList().let { matchThermalNodes(it, true) }?.let { n = it; cachedThermalNodes = it }
         }
         val a = n ?: return@withLock ThermalReading()
         if (!a.viaShizuku) return@withLock ThermalReading(a.cpu?.let { parseThermalTemp(runCatching { File(it.first, "temp").readText() }.getOrNull()) }, a.board?.let { parseThermalTemp(runCatching { File(it.first, "temp").readText() }.getOrNull()) }, a.gpu?.let { parseThermalTemp(runCatching { File(it.first, "temp").readText() }.getOrNull()) }, a.skin?.let { parseThermalTemp(runCatching { File(it.first, "temp").readText() }.getOrNull()) }, a.cpu?.second, a.board?.second)
-        if (!ready || shizukuBridge == null) return@withLock ThermalReading()
+        if (!ready) return@withLock ThermalReading()
         val slots = listOfNotNull(a.cpu?.let { "c" to it.first }, a.board?.let { "b" to it.first }, a.gpu?.let { "g" to it.first }, a.skin?.let { "s" to it.first }); if (slots.isEmpty()) return@withLock ThermalReading()
         val vals = HashMap<String, Float>(4)
         shizukuBridge.executeShell(slots.joinToString("; ") { (k, p) -> "echo \"$k:\$(cat $p/temp 2>/dev/null)\"" }).stdout.lineSequence().forEach { l -> l.indexOf(':').takeIf { it > 0 }?.let { i -> parseThermalTemp(l.substring(i + 1))?.let { vals[l.substring(0, i).trim()] = it } } }
@@ -155,7 +175,13 @@ class DeviceInspector(private val context: Context) {
         return ThermalDiagnosticSnapshot(cpuTempC, motherboardTempC, gpuTempC, batteryTempC, skinTempC, cpuSensorSource, motherboardSensorSource, isCharging, chargeTypeLabel, batteryLevelPct, powerThermalStatus, statusLabel, thermalHeadroom, severity, causes, suggestions, sampledAtMillis)
     }
 
-    private fun refreshLiveDisabledShakeSet(shakeAds: List<DetectedShakeAdAppState>) { val pm = context.packageManager; liveDisabledShakePkgs = shakeAds.filter { areAllCompsDisabledLocal(pm, it.packageName, it.matchedAdComponents) }.mapTo(HashSet()) { it.packageName } }
+    private suspend fun refreshLiveDisabledShakeSet(shakeAds: List<DetectedShakeAdAppState>) = coroutineScope {
+        val pm = context.packageManager
+        liveDisabledShakePkgs = shakeAds.filter { it.matchedAdComponents.isNotEmpty() }
+            .chunked(6)
+            .map { group -> async(Dispatchers.IO) { group.filter { areAllCompsDisabledLocal(pm, it.packageName, it.matchedAdComponents) }.map { it.packageName } } }
+            .awaitAll().flatten().toHashSet()
+    }
     private fun areAllCompsDisabledLocal(pm: PackageManager, pkg: String, comps: List<String>) = comps.isNotEmpty() && comps.all { c -> runCatching { pm.getComponentEnabledSetting(ComponentName(pkg, c)) }.getOrDefault(0).let { it == PackageManager.COMPONENT_ENABLED_STATE_DISABLED || it == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER } }
     fun readSettingRawValue(ns: SettingNamespace, key: String) = runCatching { val r = context.contentResolver; when (ns) { SettingNamespace.GLOBAL -> Settings.Global.getString(r, key); SettingNamespace.SECURE -> Settings.Secure.getString(r, key); SettingNamespace.SYSTEM -> Settings.System.getString(r, key) } }.getOrNull()?.let { normalizeSettingValue(key, it) }
     suspend fun inspectSystemSettings(activeSnapshotsByKey: Map<String, Long>) = withContext(Dispatchers.IO) { OneUiCatalog.systemSettings.map { d -> val raw = readSettingRawValue(d.namespace, d.key); val id = activeSnapshotsByKey["setting:${d.namespace.cliName}:${d.key}"]; LiveSystemSettingState(d, raw ?: d.defaultFallbackValue, raw != null, id != null, raw != null && raw != normalizeSettingValue(d.key, d.defaultFallbackValue), id) } }

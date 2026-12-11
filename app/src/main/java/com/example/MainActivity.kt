@@ -22,6 +22,7 @@ import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.*
 import com.example.data.local.ThemeModePreference
+import com.example.shizuku.ShizukuStatus
 import com.example.ui.*
 import com.example.ui.components.*
 import com.example.ui.screens.*
@@ -30,31 +31,56 @@ import kotlinx.serialization.Serializable
 
 @Serializable object OverviewRoute
 @Serializable object SettingsRoute
-@Serializable object BackgroundRoute
-@Serializable object ComponentsRoute
+@Serializable object PurifyRoute
 @Serializable object HistoryRoute
-private data class NavTabItem<T : Any>(val route: T, val label: String, val selIcon: ImageVector, val unselIcon: ImageVector, val tag: String)
+
+private data class NavTabItem<T : Any>(
+    val route: T,
+    val label: String,
+    val selIcon: ImageVector,
+    val unselIcon: ImageVector,
+    val tag: String
+)
+
 private val NAV_TABS = listOf(
     NavTabItem(OverviewRoute, "总览", Icons.Rounded.Dashboard, Icons.Outlined.Dashboard, "nav_overview"),
-    NavTabItem(SettingsRoute, "系统智管", Icons.Rounded.Tune, Icons.Outlined.Tune, "nav_settings"),
-    NavTabItem(BackgroundRoute, "权限后台", Icons.Rounded.Memory, Icons.Outlined.Memory, "nav_background"),
-    NavTabItem(ComponentsRoute, "净化检测", Icons.Rounded.CleaningServices, Icons.Outlined.CleaningServices, "nav_components"),
-    NavTabItem(HistoryRoute, "可逆还原", Icons.Rounded.History, Icons.Outlined.History, "nav_history")
+    NavTabItem(SettingsRoute, "系统", Icons.Rounded.Tune, Icons.Outlined.Tune, "nav_settings"),
+    NavTabItem(PurifyRoute, "净化", Icons.Rounded.CleaningServices, Icons.Outlined.CleaningServices, "nav_purify"),
+    NavTabItem(HistoryRoute, "还原", Icons.Rounded.History, Icons.Outlined.History, "nav_history")
 )
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState); enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         setContent {
-            val vm: TunerViewModel = viewModel(); val st by vm.uiState.collectAsStateWithLifecycle()
-            val isDark = when (st.preferences.themeMode) { ThemeModePreference.SYSTEM -> isSystemInDarkTheme(); ThemeModePreference.DARK -> true; ThemeModePreference.LIGHT -> false }
-            LaunchedEffect(isDark) { val s = if (isDark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT); enableEdgeToEdge(s, s) }
+            val vm: TunerViewModel = viewModel()
+            val st by vm.uiState.collectAsStateWithLifecycle()
+            val isDark = when (st.preferences.themeMode) {
+                ThemeModePreference.SYSTEM -> isSystemInDarkTheme()
+                ThemeModePreference.DARK -> true
+                ThemeModePreference.LIGHT -> false
+            }
+            LaunchedEffect(isDark) {
+                val style = if (isDark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                enableEdgeToEdge(style, style)
+            }
             val owner = LocalLifecycleOwner.current
-            DisposableEffect(owner, vm) { val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) vm.onResumeRefresh() }; owner.lifecycle.addObserver(obs); onDispose { owner.lifecycle.removeObserver(obs) } }
+            DisposableEffect(owner, vm) {
+                val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) vm.onResumeRefresh() }
+                owner.lifecycle.addObserver(obs)
+                onDispose { owner.lifecycle.removeObserver(obs) }
+            }
             StarShieldTheme(darkTheme = isDark) {
                 when {
                     st.launchGateState == LaunchGateState.CHECKING && !st.bypassedGate -> EnvironmentCheckSplash()
-                    st.launchGateState == LaunchGateState.SETUP_REQUIRED && !st.bypassedGate -> SetupGuideScreen(st.shizukuStatus, st.deviceProfile?.canWriteSystemSettings ?: false, vm::requestShizukuPermission, vm::recheckEnvironment, vm::continueOfflinePreview)
+                    st.launchGateState == LaunchGateState.SETUP_REQUIRED && !st.bypassedGate -> SetupGuideScreen(
+                        st.shizukuStatus,
+                        st.deviceProfile?.canWriteSystemSettings ?: false,
+                        vm::requestShizukuPermission,
+                        vm::recheckEnvironment,
+                        vm::continueOfflinePreview
+                    )
                     else -> StarShieldAppShell(vm, st)
                 }
             }
@@ -62,33 +88,140 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun TabIcon(t: NavTabItem<out Any>, sel: Boolean, n: Int) { val ic = if (sel) t.selIcon else t.unselIcon; if (t.route is HistoryRoute && n > 0) BadgedBox(badge = { Badge { Text("$n") } }) { Icon(ic, t.label) } else Icon(ic, t.label) }
+@Composable
+private fun TabIcon(t: NavTabItem<out Any>, sel: Boolean, activeCount: Int) {
+    val ic = if (sel) t.selIcon else t.unselIcon
+    if (t.route is HistoryRoute && activeCount > 0) {
+        BadgedBox(badge = { Badge { Text("$activeCount") } }) { Icon(ic, t.label) }
+    } else {
+        Icon(ic, t.label)
+    }
+}
 
-@Composable private fun StarShieldAppShell(vm: TunerViewModel, st: TunerUiState) {
-    val nav = rememberNavController(); val dest = nav.currentBackStackEntryAsState().value?.destination
-    val go: (Any) -> Unit = { r -> nav.navigate(r) { popUpTo(nav.graph.findStartDestination().id) { saveState = true }; launchSingleTop = true; restoreState = true } }
+@Composable
+private fun StarShieldAppShell(vm: TunerViewModel, st: TunerUiState) {
+    val online = st.shizukuStatus == ShizukuStatus.READY
+    val showDetails = st.preferences.showDetails
+    val nav = rememberNavController()
+    val dest = nav.currentBackStackEntryAsState().value?.destination
+    val go: (Any) -> Unit = { r ->
+        nav.navigate(r) {
+            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
     val active = st.activeSnapshots.size
+    val th by vm.thermalState.collectAsStateWithLifecycle()
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 600.dp
-        Scaffold(contentWindowInsets = WindowInsets.navigationBars, containerColor = MaterialTheme.colorScheme.background, bottomBar = {
-            if (!useRail) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) { NAV_TABS.forEach { t -> val sel = dest?.hasRoute(t.route::class) == true; NavigationBarItem(sel, { go(t.route) }, { TabIcon(t, sel, active) }, label = { Text(t.label, maxLines = 1) }, modifier = Modifier.testTag(t.tag)) } }
-        }) { pad ->
+        val useRail = online && maxWidth >= 600.dp
+        Scaffold(
+            contentWindowInsets = WindowInsets.navigationBars,
+            containerColor = MaterialTheme.colorScheme.background,
+            bottomBar = {
+                if (online && !useRail) {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        NAV_TABS.forEach { t ->
+                            val sel = dest?.hasRoute(t.route::class) == true
+                            NavigationBarItem(sel, { go(t.route) }, { TabIcon(t, sel, active) }, label = { Text(t.label, maxLines = 1) }, modifier = Modifier.testTag(t.tag))
+                        }
+                    }
+                }
+            }
+        ) { pad ->
             Row(Modifier.fillMaxSize().padding(pad)) {
-                if (useRail) NavigationRail(containerColor = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxHeight().statusBarsPadding()) { NAV_TABS.forEach { t -> val sel = dest?.hasRoute(t.route::class) == true; NavigationRailItem(sel, { go(t.route) }, { TabIcon(t, sel, active) }, label = { Text(t.label) }, modifier = Modifier.testTag(t.tag)) } }
+                if (useRail) {
+                    NavigationRail(containerColor = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxHeight().statusBarsPadding()) {
+                        NAV_TABS.forEach { t ->
+                            val sel = dest?.hasRoute(t.route::class) == true
+                            NavigationRailItem(sel, { go(t.route) }, { TabIcon(t, sel, active) }, label = { Text(t.label) }, modifier = Modifier.testTag(t.tag))
+                        }
+                    }
+                }
                 Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    TunerTopBarHeader("三星净化", "One UI 8.5+ 免 Root 可逆净化台", st.preferences.themeMode, vm::setThemeMode); OutcomeBannerCard(st.latestOutcome, vm::dismissOutcomeBanner)
+                    TunerTopBarHeader(
+                        title = "三星净化",
+                        subtitle = if (online) "One UI 8.5+ 免 Root 可逆净化台" else "离线只读 · 仅展示可读设备概览",
+                        showDetails = showDetails,
+                        onToggleShowDetails = vm::setShowDetails,
+                        themeMode = st.preferences.themeMode,
+                        onSelectThemeMode = vm::setThemeMode
+                    )
+                    OutcomeBannerCard(st.latestOutcome, showDetails, vm::dismissOutcomeBanner)
                     Box(Modifier.weight(1f).widthIn(max = 760.dp)) {
-                        NavHost(nav, startDestination = OverviewRoute) {
-                            composable<OverviewRoute> { val th by vm.thermalState.collectAsStateWithLifecycle(); OverviewScreen(st, th, vm::refreshThermalOnly, { vm.refreshAll(true) }, vm::enableDeepPowerSaving, vm::undoAllApplied, vm::syncPreExistingChangesToLedger, vm::applyPreset, { go(SettingsRoute) }, { go(BackgroundRoute) }, { go(ComponentsRoute) }, { go(HistoryRoute) }) }
-                            composable<SettingsRoute> { SystemSettingsScreen(st, vm::setSettingSubcategoryFilter, vm::applySystemSetting, vm::restoreSettingDefault, vm::toggleSmartManagerFeature, vm::undoSnapshot, vm::setAutoLockSettings) }
-                            composable<BackgroundRoute> { BackgroundAppsScreen(st, vm::setAppSearchQuery, vm::setAppFilter, vm::toggleBackgroundRestriction, vm::toggleClipboardPermission, vm::batchRestrictThirdPartyClipboard, vm::setNetworkMode, vm::toggleGlobalDataSaver, vm::forceStopApp) }
-                            composable<ComponentsRoute> { BloatTelemetryScreen(st, vm::setComponentSearchQuery, vm::setOnlyShowInstalled, vm::disableBloatware, vm::disableTelemetry, vm::restorePackageComponent, vm::disableShakeAd, vm::restoreShakeAd, vm::undoSnapshot, vm::batchDisableSafeBloatware, vm::batchDisableSafeTelemetry, vm::batchDisableHighRiskShakeAds) }
-                            composable<HistoryRoute> { UndoHistoryScreen(st, vm::undoSnapshot, vm::redoSnapshot, vm::undoAllApplied, vm::syncPreExistingChangesToLedger, vm::exportUndoScript, vm::clearUndoneHistory) }
+                        if (!online) {
+                            OverviewScreen(
+                                uiState = st,
+                                thermal = th,
+                                onRefreshThermal = vm::refreshThermalOnly,
+                                onRefreshScan = { vm.refreshAll(true) },
+                                onOpenShizukuGuide = vm::openEnvironmentGuide,
+                                onEnablePowerSaver = vm::enableDeepPowerSaving,
+                                onUndoAll = vm::undoAllApplied,
+                                onSyncPreExisting = vm::syncPreExistingChangesToLedger,
+                                onApplyPreset = vm::applyPreset,
+                                onNavigateToSettings = {},
+                                onNavigateToPurifyApps = {},
+                                onNavigateToPurifyAds = {},
+                                onNavigateToHistory = {}
+                            )
+                        } else {
+                            NavHost(nav, startDestination = OverviewRoute) {
+                                composable<OverviewRoute> {
+                                    OverviewScreen(
+                                        uiState = st,
+                                        thermal = th,
+                                        onRefreshThermal = vm::refreshThermalOnly,
+                                        onRefreshScan = { vm.refreshAll(true) },
+                                        onOpenShizukuGuide = vm::openEnvironmentGuide,
+                                        onEnablePowerSaver = vm::enableDeepPowerSaving,
+                                        onUndoAll = vm::undoAllApplied,
+                                        onSyncPreExisting = vm::syncPreExistingChangesToLedger,
+                                        onApplyPreset = vm::applyPreset,
+                                        onNavigateToSettings = { go(SettingsRoute) },
+                                        onNavigateToPurifyApps = { vm.setPurifyTab(0); go(PurifyRoute) },
+                                        onNavigateToPurifyAds = { vm.setPurifyTab(1); go(PurifyRoute) },
+                                        onNavigateToHistory = { go(HistoryRoute) }
+                                    )
+                                }
+                                composable<SettingsRoute> {
+                                    SystemSettingsScreen(st, vm::setSettingSubcategoryFilter, vm::applySystemSetting, vm::restoreSettingDefault, vm::toggleSmartManagerFeature, vm::undoSnapshot, vm::setAutoLockSettings)
+                                }
+                                composable<PurifyRoute> {
+                                    PurifyCenterScreen(
+                                        uiState = st,
+                                        onSelectTab = vm::setPurifyTab,
+                                        onAppSearchChange = vm::setAppSearchQuery,
+                                        onSelectAppFilter = vm::setAppFilter,
+                                        onToggleBackgroundRestrict = vm::toggleBackgroundRestriction,
+                                        onToggleClipboard = vm::toggleClipboardPermission,
+                                        onBatchRestrictClipboard = vm::batchRestrictThirdPartyClipboard,
+                                        onSelectNetworkMode = vm::setNetworkMode,
+                                        onToggleGlobalDataSaver = vm::toggleGlobalDataSaver,
+                                        onForceStop = vm::forceStopApp,
+                                        onComponentSearchChange = vm::setComponentSearchQuery,
+                                        onToggleOnlyInstalled = vm::setOnlyShowInstalled,
+                                        onDisableShakeAd = vm::disableShakeAd,
+                                        onRestoreShakeAd = vm::restoreShakeAd,
+                                        onDisableBloatware = vm::disableBloatware,
+                                        onDisableTelemetry = vm::disableTelemetry,
+                                        onRestorePackageComponent = vm::restorePackageComponent,
+                                        onUndoSnapshot = vm::undoSnapshot,
+                                        onBatchDisableShakeAds = vm::batchDisableHighRiskShakeAds,
+                                        onBatchDisableSafeBloat = vm::batchDisableSafeBloatware,
+                                        onBatchDisableSafeTelemetry = vm::batchDisableSafeTelemetry
+                                    )
+                                }
+                                composable<HistoryRoute> {
+                                    UndoHistoryScreen(st, vm::undoSnapshot, vm::redoSnapshot, vm::undoAllApplied, vm::syncPreExistingChangesToLedger, vm::exportUndoScript, vm::clearUndoneHistory)
+                                }
+                            }
                         }
                     }
                 }
             }
         }
     }
-    UndoScriptExportDialog(st.exportedScriptText, vm::dismissExportedScript)
+    if (online) UndoScriptExportDialog(st.exportedScriptText, vm::dismissExportedScript)
 }

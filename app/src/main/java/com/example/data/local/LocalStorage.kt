@@ -53,16 +53,28 @@ abstract class AppDatabase : RoomDatabase() {
 
 private val Context.tunerDataStore: DataStore<Preferences> by preferencesDataStore(name = "tuner_prefs")
 enum class ThemeModePreference(val labelZh: String) { SYSTEM("跟随系统"), DARK("深邃夜幕"), LIGHT("晴空极简") }
-data class TunerPreferences(val onlyShowInstalled: Boolean = true, val themeMode: ThemeModePreference = ThemeModePreference.SYSTEM, val autoLockSettings: Boolean = true)
+data class TunerPreferences(
+    val onlyShowInstalled: Boolean = true,
+    val themeMode: ThemeModePreference = ThemeModePreference.SYSTEM,
+    val autoLockSettings: Boolean = true,
+    val showDetails: Boolean = false
+)
 
 class TunerPreferencesRepository(private val context: Context) {
     private val keyInstalled = booleanPreferencesKey("only_show_installed")
     private val keyTheme = stringPreferencesKey("theme_mode")
     private val keyLock = booleanPreferencesKey("auto_lock_settings")
+    private val keyDetails = booleanPreferencesKey("show_details")
     val preferences: Flow<TunerPreferences> = context.tunerDataStore.data.map { p ->
-        TunerPreferences(p[keyInstalled] ?: true, ThemeModePreference.entries.firstOrNull { it.name == p[keyTheme] } ?: ThemeModePreference.SYSTEM, p[keyLock] ?: true)
+        TunerPreferences(
+            onlyShowInstalled = p[keyInstalled] ?: true,
+            themeMode = ThemeModePreference.entries.firstOrNull { it.name == p[keyTheme] } ?: ThemeModePreference.SYSTEM,
+            autoLockSettings = p[keyLock] ?: true,
+            showDetails = p[keyDetails] ?: false
+        )
     }
     suspend fun setOnlyShowInstalled(value: Boolean) { context.tunerDataStore.edit { it[keyInstalled] = value } }
     suspend fun setThemeMode(mode: ThemeModePreference) { context.tunerDataStore.edit { it[keyTheme] = mode.name } }
     suspend fun setAutoLockSettings(enabled: Boolean) { context.tunerDataStore.edit { it[keyLock] = enabled } }
+    suspend fun setShowDetails(enabled: Boolean) { context.tunerDataStore.edit { it[keyDetails] = enabled } }
 }

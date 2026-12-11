@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -22,102 +21,387 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.engine.*
 import com.example.data.registry.OneUiCatalog
+import com.example.shizuku.ShizukuStatus
 import com.example.ui.TunerUiState
 import com.example.ui.components.*
 import kotlinx.coroutines.delay
 import java.util.Locale
 
-private val HeroShape = RoundedCornerShape(22.dp); private val TileShape = RoundedCornerShape(14.dp)
+private val CardCorner = RoundedCornerShape(18.dp)
+private val TileCorner = RoundedCornerShape(12.dp)
 
-@Composable fun OverviewScreen(
-    uiState: TunerUiState, thermal: ThermalDiagnosticSnapshot, onRefreshThermal: () -> Unit,
-    onRefreshScan: () -> Unit, onEnablePowerSaver: () -> Unit, onUndoAll: () -> Unit,
-    onSyncPreExisting: () -> Unit, onApplyPreset: (String) -> Unit, onNavigateToSettings: () -> Unit,
-    onNavigateToBackground: () -> Unit, onNavigateToTelemetry: () -> Unit, onNavigateToHistory: () -> Unit, modifier: Modifier = Modifier
+@Composable
+fun OverviewScreen(
+    uiState: TunerUiState,
+    thermal: ThermalDiagnosticSnapshot,
+    onRefreshThermal: () -> Unit,
+    onRefreshScan: () -> Unit,
+    onOpenShizukuGuide: () -> Unit,
+    onEnablePowerSaver: () -> Unit,
+    onUndoAll: () -> Unit,
+    onSyncPreExisting: () -> Unit,
+    onApplyPreset: (String) -> Unit,
+    onNavigateToSettings: () -> Unit,
+    onNavigateToPurifyApps: () -> Unit,
+    onNavigateToPurifyAds: () -> Unit,
+    onNavigateToHistory: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val profile = uiState.deviceProfile; val activeCount = uiState.activeSnapshots.size
-    val bloatActive = uiState.installedBloatCount; val telActive = uiState.activeTelemetryCount
+    val showDetails = uiState.preferences.showDetails
+    val online = uiState.shizukuStatus == ShizukuStatus.READY
+    LaunchedEffect(online) {
+        if (thermal.sampledAtMillis == 0L) onRefreshThermal()
+        while (true) { delay(5000L); onRefreshThermal() }
+    }
+
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val tightHeight = maxHeight < 540.dp
+        val colMod = Modifier
+            .fillMaxSize()
+            .then(if (tightHeight) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+
+        Column(colMod, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!online) {
+                OfflineOverviewContent(uiState, thermal, showDetails, onRefreshThermal, onRefreshScan, onOpenShizukuGuide)
+            } else {
+                OnlineOverviewContent(
+                    uiState = uiState,
+                    thermal = thermal,
+                    showDetails = showDetails,
+                    onRefreshThermal = onRefreshThermal,
+                    onRefreshScan = onRefreshScan,
+                    onOpenShizukuGuide = onOpenShizukuGuide,
+                    onEnablePowerSaver = onEnablePowerSaver,
+                    onUndoAll = onUndoAll,
+                    onSyncPreExisting = onSyncPreExisting,
+                    onApplyPreset = onApplyPreset,
+                    onNavigateToSettings = onNavigateToSettings,
+                    onNavigateToPurifyApps = onNavigateToPurifyApps,
+                    onNavigateToPurifyAds = onNavigateToPurifyAds,
+                    onNavigateToHistory = onNavigateToHistory
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.OfflineOverviewContent(
+    uiState: TunerUiState,
+    thermal: ThermalDiagnosticSnapshot,
+    showDetails: Boolean,
+    onRefreshThermal: () -> Unit,
+    onRefreshScan: () -> Unit,
+    onOpenShizukuGuide: () -> Unit
+) {
+    val profile = uiState.deviceProfile
+    Surface(shape = CardCorner, color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.48f))) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.PhoneAndroid, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(profile?.let { "${it.manufacturer.uppercase()} ${it.model}" } ?: "读取设备信息...", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text(profile?.let { "${it.oneUiVersionLabel} · Android ${it.androidVersion} · ${it.cscCode}" } ?: "读取框架中", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                TunerBadge("离线只读", MaterialTheme.colorScheme.error)
+            }
+            AnimatedVisibility(uiState.isScanning) {
+                LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp), color = MaterialTheme.colorScheme.primary, trackColor = MaterialTheme.colorScheme.surfaceVariant)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onOpenShizukuGuide, modifier = Modifier.weight(1.4f).testTag("offline_connect_shizuku_button"), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
+                    TunerIconLabel(Icons.Rounded.VerifiedUser, "连接授权 Shizuku", 16.dp)
+                }
+                FilledTonalButton(onRefreshScan, enabled = !uiState.isScanning, modifier = Modifier.weight(1f).testTag("overview_rescan_button"), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
+                    TunerIconLabel(Icons.Rounded.Refresh, if (uiState.isScanning) "读取中" else "刷新", 16.dp)
+                }
+            }
+        }
+    }
+
+    CompactThermalCard(thermal, showDetails, online = false, onRefreshThermal = onRefreshThermal, onAction = {})
+
+    Surface(shape = CardCorner, color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("本机确定可读状态总览", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                TunerBadge("直读清单", MaterialTheme.colorScheme.primary)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ReadOnlyMetricTile("桌面应用", "${uiState.managedApps.size}", MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+                ReadOnlyMetricTile("已装预装", "${uiState.installedBloatCount}", MaterialTheme.colorScheme.tertiary, Modifier.weight(1f))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ReadOnlyMetricTile("已装遥测", "${uiState.activeTelemetryCount}", MaterialTheme.colorScheme.error, Modifier.weight(1f))
+                ReadOnlyMetricTile("可读设置改动", "${uiState.preExistingModifiedCount}", MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
+            }
+        }
+    }
+
+    Surface(shape = TileCorner, color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.48f), border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Lock, "离线限制说明", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                if (showDetails) "离线模式仅展示可直接读取的设备概况、电池/系统温控、已安装包及直读设置；冻结、限权、省电与撤销需连接并授权 Shizuku。" else "离线只读模式：冻结、限权与还原功能需先授权 Shizuku。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.OnlineOverviewContent(
+    uiState: TunerUiState,
+    thermal: ThermalDiagnosticSnapshot,
+    showDetails: Boolean,
+    onRefreshThermal: () -> Unit,
+    onRefreshScan: () -> Unit,
+    onOpenShizukuGuide: () -> Unit,
+    onEnablePowerSaver: () -> Unit,
+    onUndoAll: () -> Unit,
+    onSyncPreExisting: () -> Unit,
+    onApplyPreset: (String) -> Unit,
+    onNavigateToSettings: () -> Unit,
+    onNavigateToPurifyApps: () -> Unit,
+    onNavigateToPurifyAds: () -> Unit,
+    onNavigateToHistory: () -> Unit
+) {
+    val profile = uiState.deviceProfile
+    val activeCount = uiState.activeSnapshots.size
+    val bloatActive = uiState.installedBloatCount
+    val telActive = uiState.activeTelemetryCount
     val purityScore = (100 - ((bloatActive + telActive).coerceAtLeast(0) * 4).coerceAtMost(65)).coerceIn(25, 100)
     val activeSettingsCount = remember(uiState.systemSettings) { uiState.systemSettings.count { it.isActiveOrModified } }
-    val listState = rememberLazyListState()
-    LaunchedEffect(listState) { onRefreshThermal(); while (true) { delay(4000L); if (!listState.isScrollInProgress) onRefreshThermal() } }
 
-    LazyColumn(state = listState, modifier = modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item(key = "hero", contentType = "hero") {
-            Surface(shape = HeroShape, color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Rounded.PhoneAndroid, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(profile?.let { "${it.manufacturer.uppercase()} ${it.model}" } ?: "正在探测设备...", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface) }
-                            Text(profile?.let { "${it.oneUiVersionLabel} · Android ${it.androidVersion} (API ${it.sdkInt})" } ?: "读取系统框架中", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { TunerBadge("CSC: ${profile?.cscCode ?: "--"}", if (profile?.isChinaRom == true) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary); TunerBadge(profile?.carrierOperatorName ?: "离线", MaterialTheme.colorScheme.tertiary) }
-                        }
-                        Spacer(Modifier.width(10.dp)); PurityRingGauge(purityScore)
+    Surface(shape = CardCorner, color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.48f))) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.PhoneAndroid, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(profile?.let { "${it.manufacturer.uppercase()} ${it.model}" } ?: "探测设备中...", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    AnimatedVisibility(uiState.isScanning) { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { LinearProgressIndicator(Modifier.fillMaxWidth().height(4.dp), color = MaterialTheme.colorScheme.primary, trackColor = MaterialTheme.colorScheme.surfaceVariant); Text("正在深度扫描 One UI 8.5+ 设置项、权限与后台组件...", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) } }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        FilledTonalButton(onRefreshScan, enabled = !uiState.isScanning, modifier = Modifier.weight(1f).testTag("overview_rescan_button")) {
-                            val spin = if (uiState.isScanning) rememberInfiniteTransition(label = "scan").animateFloat(0f, 360f, infiniteRepeatable(tween(800, easing = LinearEasing)), label = "spin") else null
-                            Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp).graphicsLayer { rotationZ = spin?.value ?: 0f }); Spacer(Modifier.width(6.dp)); Text(if (uiState.isScanning) "正在扫描..." else "重新扫描")
-                        }
-                        Button(onEnablePowerSaver, enabled = !uiState.isScanning && !uiState.isBusy, colors = ButtonDefaults.buttonColors(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.onSecondary), modifier = Modifier.weight(1f).testTag("overview_power_saver_button")) { TunerIconLabel(Icons.Rounded.BatterySaver, "一键省电", 18.dp) }
+                    if (showDetails) {
+                        Text(profile?.let { "${it.oneUiVersionLabel} · Android ${it.androidVersion} (API ${it.sdkInt})" } ?: "读取系统框架中", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TunerBadge(profile?.let { "${it.oneUiVersionLabel} · ${it.cscCode}" } ?: "CSC --", MaterialTheme.colorScheme.primary)
+                        TunerBadge("Shizuku 已连接", MaterialTheme.colorScheme.secondary, Modifier.clickable { onOpenShizukuGuide() })
                     }
                 }
+                Spacer(Modifier.width(8.dp))
+                CompactPurityGauge(purityScore)
             }
-        }
-        item(key = "thermal", contentType = "thermal") { ThermalMonitorCard(thermal, onRefreshThermal) { when (it) { ThermalActionTarget.POWER_SAVER -> onEnablePowerSaver(); ThermalActionTarget.BACKGROUND_APPS -> onNavigateToBackground(); ThermalActionTarget.SYSTEM_SETTINGS -> onNavigateToSettings(); ThermalActionTarget.COMPONENTS -> onNavigateToTelemetry() } } }
-        if (activeCount > 0) item(key = "undo_banner", contentType = "banner") {
-            Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f), border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f))) {
-                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column(Modifier.weight(1f)) { Text("当前有 $activeCount 项可逆调校生效中", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface); Text("原值已存档且支持自动锁固，可随时无损还原。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    Spacer(Modifier.width(10.dp)); Button(onUndoAll, colors = ButtonDefaults.buttonColors(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.onSecondary), modifier = Modifier.testTag("overview_undo_all_button")) { TunerIconLabel(Icons.Rounded.RestartAlt, "全部还原", 18.dp) }
+            AnimatedVisibility(uiState.isScanning) {
+                LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp), color = MaterialTheme.colorScheme.primary, trackColor = MaterialTheme.colorScheme.surfaceVariant)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val spin = if (uiState.isScanning) rememberInfiniteTransition(label = "scan").animateFloat(0f, 360f, infiniteRepeatable(tween(800, easing = LinearEasing)), label = "spin") else null
+                FilledTonalButton(onRefreshScan, enabled = !uiState.isScanning, modifier = Modifier.weight(1f).testTag("overview_rescan_button"), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
+                    Icon(Icons.Rounded.Refresh, null, Modifier.size(16.dp).graphicsLayer { rotationZ = spin?.value ?: 0f })
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (uiState.isScanning) "扫描中" else "扫描", maxLines = 1)
+                }
+                Button(onEnablePowerSaver, enabled = !uiState.isScanning && !uiState.isBusy, colors = ButtonDefaults.buttonColors(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.onSecondary), modifier = Modifier.weight(1.1f).testTag("overview_power_saver_button"), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
+                    TunerIconLabel(Icons.Rounded.BatterySaver, "一键省电", 16.dp)
+                }
+                if (activeCount > 0) {
+                    OutlinedButton(onUndoAll, enabled = !uiState.isBusy, modifier = Modifier.weight(0.95f).testTag("overview_undo_all_button"), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
+                        TunerIconLabel(Icons.Rounded.RestartAlt, "还原($activeCount)", 15.dp)
+                    }
+                } else if (uiState.preExistingModifiedCount > 0) {
+                    OutlinedButton(onSyncPreExisting, enabled = !uiState.isBusy, modifier = Modifier.weight(0.95f).testTag("overview_sync_preexisting_button"), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
+                        TunerIconLabel(Icons.Rounded.Sync, "接管(${uiState.preExistingModifiedCount})", 15.dp)
+                    }
                 }
             }
         }
-        item(key = "sync_banner", contentType = "sync") { PreExistingSyncBanner(uiState.preExistingModifiedCount, "检测到 ${uiState.preExistingModifiedCount} 项重装前/系统内已生效修改", "已在各模块同步高亮标记，也可一键导入可逆还原账本统一管理。", "接管账本", "overview_sync_preexisting_button", onSyncPreExisting) }
-        item(key = "metrics", contentType = "metrics") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MetricCard(Icons.Rounded.Tune, "系统微调 & 智管", "$activeSettingsCount/${uiState.systemSettings.size}", "智管分控 ${uiState.smartManagerFeatures.size} 项", MaterialTheme.colorScheme.primary, onNavigateToSettings, Modifier.weight(1f))
-                    MetricCard(Icons.Rounded.Memory, "后台 / 剪贴板 / 联网", "${uiState.managedApps.size}", "已限剪贴板 ${uiState.restrictedClipboardCount} · 联网 ${uiState.restrictedNetworkCount}", MaterialTheme.colorScheme.secondary, onNavigateToBackground, Modifier.weight(1f))
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MetricCard(Icons.Rounded.CleaningServices, "预装与摇一摇广告", "${bloatActive + uiState.activeShakeAdRiskCount}", "预装 $bloatActive · 摇一摇 ${uiState.activeShakeAdRiskCount}", MaterialTheme.colorScheme.tertiary, onNavigateToTelemetry, Modifier.weight(1f))
-                    MetricCard(Icons.Rounded.CellTower, "运营商遥测组件", "$telActive", "已识别活跃遥测", MaterialTheme.colorScheme.error, onNavigateToTelemetry, Modifier.weight(1f))
+    }
+
+    CompactThermalCard(thermal, showDetails, online = true, onRefreshThermal = onRefreshThermal) {
+        when (it) {
+            ThermalActionTarget.POWER_SAVER -> onEnablePowerSaver()
+            ThermalActionTarget.BACKGROUND_APPS -> onNavigateToPurifyApps()
+            ThermalActionTarget.SYSTEM_SETTINGS -> onNavigateToSettings()
+            ThermalActionTarget.COMPONENTS -> onNavigateToPurifyAds()
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CompactMetricCard(Icons.Rounded.Tune, "系统 & 智管", "$activeSettingsCount/${uiState.systemSettings.size}", if (showDetails) "智管分控 ${uiState.smartManagerFeatures.size} 项" else null, MaterialTheme.colorScheme.primary, onNavigateToSettings, Modifier.weight(1f))
+            CompactMetricCard(Icons.Rounded.Memory, "应用权限", "${uiState.managedApps.size}", if (showDetails) "剪贴板 ${uiState.restrictedClipboardCount} · 联网 ${uiState.restrictedNetworkCount}" else null, MaterialTheme.colorScheme.secondary, onNavigateToPurifyApps, Modifier.weight(1f))
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CompactMetricCard(Icons.Rounded.CleaningServices, "预装 & 摇一摇", "${bloatActive + uiState.activeShakeAdRiskCount}", if (showDetails) "预装 $bloatActive · 摇一摇 ${uiState.activeShakeAdRiskCount}" else null, MaterialTheme.colorScheme.tertiary, onNavigateToPurifyAds, Modifier.weight(1f))
+            CompactMetricCard(Icons.Rounded.CellTower, "遥测 & 账本", "$telActive · $activeCount", if (showDetails) "活跃遥测 $telActive · 生效快照 $activeCount" else null, MaterialTheme.colorScheme.error, onNavigateToHistory, Modifier.weight(1f))
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("一键可逆预设", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
+            TextButton(onNavigateToHistory, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp), modifier = Modifier.height(28.dp)) {
+                Text("账本 ($activeCount)", style = MaterialTheme.typography.labelMedium)
+            }
+        }
+        OneUiCatalog.presets.chunked(2).forEach { pair ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                pair.forEach { p ->
+                    CompactPresetTile(p.id, p.titleZh, if (showDetails) p.subtitleZh else null, p.settingIdsAndValues.size + p.targetPackagesToDisable.size, { onApplyPreset(p.id) }, Modifier.weight(1f))
                 }
             }
         }
-        item(key = "presets_hdr", contentType = "header") { Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Text("国行 One UI 8.5+ 可逆组合预设", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground); FilledTonalButton(onNavigateToHistory, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) { TunerIconLabel(Icons.Rounded.History, "还原账本 ($activeCount)") } } }
-        items(OneUiCatalog.presets, key = { it.id }, contentType = { "preset" }) { p -> TunerCard { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) { Icon(Icons.Rounded.AutoFixHigh, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text(p.titleZh, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface) }; TunerBadge("含 ${p.settingIdsAndValues.size + p.targetPackagesToDisable.size} 项", MaterialTheme.colorScheme.primary) }; Spacer(Modifier.height(6.dp)); Text(p.subtitleZh, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant); Spacer(Modifier.height(10.dp)); Button({ onApplyPreset(p.id) }, Modifier.fillMaxWidth().testTag("apply_${p.id}")) { Text("应用可逆预设") } } }
     }
 }
 
-@Composable private fun ThermalMonitorCard(thermal: ThermalDiagnosticSnapshot, onRefresh: () -> Unit, onAction: (ThermalActionTarget) -> Unit) {
-    val accent = when (thermal.severity) { ThermalSeverity.COOL, ThermalSeverity.NORMAL -> MaterialTheme.colorScheme.secondary; ThermalSeverity.WARM -> MaterialTheme.colorScheme.tertiary; ThermalSeverity.HOT, ThermalSeverity.CRITICAL -> MaterialTheme.colorScheme.error }
-    val sec = MaterialTheme.colorScheme.secondary; val ter = MaterialTheme.colorScheme.tertiary; val barBrush = remember(sec, ter, accent) { Brush.horizontalGradient(listOf(sec, ter, accent)) }
-    fun fmt(t: Float?) = if (t != null) String.format(Locale.US, "%.1f°C", t) else "--"
-    val (exLabel, exVal, exSub) = when { thermal.gpuTempC != null -> Triple("图形 GPU", fmt(thermal.gpuTempC), if (thermal.skinTempC != null) "机身 ${fmt(thermal.skinTempC)}" else "GPU 热区"); thermal.skinTempC != null -> Triple("机身表面", fmt(thermal.skinTempC), thermal.thermalStatusLabelZh); thermal.thermalHeadroom != null -> Triple("温控余量", "${((1f - thermal.thermalHeadroom).coerceIn(0f, 1f) * 100).toInt()}%", thermal.thermalStatusLabelZh); else -> Triple("系统温控", thermal.thermalStatusLabelZh.substringBefore(" "), "API 温控档位") }
+@Composable
+private fun CompactThermalCard(
+    thermal: ThermalDiagnosticSnapshot,
+    showDetails: Boolean,
+    online: Boolean,
+    onRefreshThermal: () -> Unit,
+    onAction: (ThermalActionTarget) -> Unit
+) {
+    val accent = when (thermal.severity) {
+        ThermalSeverity.COOL, ThermalSeverity.NORMAL -> MaterialTheme.colorScheme.secondary
+        ThermalSeverity.WARM -> MaterialTheme.colorScheme.tertiary
+        ThermalSeverity.HOT, ThermalSeverity.CRITICAL -> MaterialTheme.colorScheme.error
+    }
+    val sec = MaterialTheme.colorScheme.secondary; val ter = MaterialTheme.colorScheme.tertiary
+    val barBrush = remember(sec, ter, accent) { Brush.horizontalGradient(listOf(sec, ter, accent)) }
+    fun fmt(t: Float?) = if (t != null) String.format(Locale.US, "%.1f°", t) else "--"
+    val (exLabel, exVal) = when {
+        thermal.gpuTempC != null -> "GPU" to fmt(thermal.gpuTempC)
+        thermal.skinTempC != null -> "机身" to fmt(thermal.skinTempC)
+        thermal.thermalHeadroom != null -> "余量" to "${((1f - thermal.thermalHeadroom).coerceIn(0f, 1f) * 100).toInt()}%"
+        else -> "温控" to thermal.thermalStatusLabelZh.substringBefore(" ")
+    }
     val peakNorm = ((listOfNotNull(thermal.cpuTempC, thermal.motherboardTempC, thermal.batteryTempC).maxOrNull() ?: 30f) - 24f).div(46f).coerceIn(0.08f, 1f)
 
-    Surface(Modifier.fillMaxWidth().testTag("thermal_monitor_card"), shape = HeroShape, color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, accent.copy(alpha = 0.45f))) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Surface(Modifier.fillMaxWidth().testTag("thermal_monitor_card"), shape = CardCorner, color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, accent.copy(alpha = 0.45f))) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) { Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Thermostat, "设备实时温度", tint = accent, modifier = Modifier.size(19.dp)) }; Spacer(Modifier.width(10.dp)); Column { Text("实时设备温度与发热诊断", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface); Text("${thermal.chargeTypeLabel} · 实时监测", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
-                Row(verticalAlignment = Alignment.CenterVertically) { TunerBadge(thermal.severity.labelZh, accent); IconButton(onRefresh, Modifier.size(48.dp).testTag("thermal_refresh_button")) { Icon(Icons.Rounded.Sync, "刷新温度读数", tint = accent, modifier = Modifier.size(18.dp)) } }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Rounded.Thermostat, "实时温度", tint = accent, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("实时温度", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    if (showDetails) {
+                        Spacer(Modifier.width(6.dp))
+                        Text("· ${thermal.chargeTypeLabel}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TunerBadge(thermal.severity.labelZh, accent)
+                    IconButton(onRefreshThermal, Modifier.size(36.dp).testTag("thermal_refresh_button")) {
+                        Icon(Icons.Rounded.Sync, "刷新温度读数", tint = accent, modifier = Modifier.size(16.dp))
+                    }
+                }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) { ThermalTile("主板 / PCB", fmt(thermal.motherboardTempC), thermal.motherboardSensorSource ?: "需 Shizuku 读热区", accent, Modifier.weight(1f)); ThermalTile("处理器 CPU", fmt(thermal.cpuTempC), thermal.cpuSensorSource ?: "需 Shizuku 读热区", MaterialTheme.colorScheme.primary, Modifier.weight(1f)) }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) { ThermalTile("电池温度", fmt(thermal.batteryTempC), if (thermal.batteryLevelPct >= 0) "${thermal.chargeTypeLabel} · ${thermal.batteryLevelPct}%" else thermal.chargeTypeLabel, ter, Modifier.weight(1f)); ThermalTile(exLabel, exVal, exSub, accent, Modifier.weight(1f)) }
-            Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) { Box(Modifier.fillMaxWidth(peakNorm).fillMaxHeight().background(barBrush)) }
-            Text("发热原因识别", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            thermal.heatingCauses.forEach { Row(verticalAlignment = Alignment.Top) { Icon(Icons.Rounded.Info, null, tint = accent, modifier = Modifier.padding(top = 2.dp).size(14.dp)); Spacer(Modifier.width(6.dp)); Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface) } }
-            if (thermal.suggestions.isNotEmpty()) {
-                Text("降温与优化建议", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                thermal.suggestions.forEach { tip -> Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), TileShape).padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Column(Modifier.weight(1f)) { Text(tip.titleZh, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface); Text(tip.detailZh, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }; if (tip.actionLabelZh != null && tip.actionTarget != null) { Spacer(Modifier.width(8.dp)); FilledTonalButton({ onAction(tip.actionTarget) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), modifier = Modifier.testTag("thermal_action_${tip.actionTarget.name.lowercase()}")) { Text(tip.actionLabelZh, maxLines = 1) } } } }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                MiniThermalTile("主板", fmt(thermal.motherboardTempC), if (showDetails) (thermal.motherboardSensorSource ?: if (online) "未读到" else "需授权") else null, accent, Modifier.weight(1f))
+                MiniThermalTile("CPU", fmt(thermal.cpuTempC), if (showDetails) (thermal.cpuSensorSource ?: if (online) "未读到" else "需授权") else null, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+                MiniThermalTile("电池", fmt(thermal.batteryTempC), if (showDetails && thermal.batteryLevelPct >= 0) "${thermal.batteryLevelPct}%" else null, ter, Modifier.weight(1f))
+                MiniThermalTile(exLabel, exVal, if (showDetails) thermal.thermalStatusLabelZh else null, accent, Modifier.weight(1f))
+            }
+            Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                Box(Modifier.fillMaxWidth(peakNorm).fillMaxHeight().background(barBrush))
+            }
+            if (showDetails) {
+                thermal.heatingCauses.take(2).forEach { cause ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Info, null, tint = accent, modifier = Modifier.size(13.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(cause, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            } else {
+                val primaryCause = thermal.heatingCauses.firstOrNull()
+                val tip = if (online) thermal.suggestions.firstOrNull { it.actionTarget != null && it.actionLabelZh != null } else null
+                if (primaryCause != null || tip != null) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(primaryCause ?: tip?.titleZh.orEmpty(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        if (tip?.actionTarget != null && tip.actionLabelZh != null) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(tip.actionLabelZh, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.clip(TileCorner).clickable { onAction(tip.actionTarget) }.padding(horizontal = 6.dp, vertical = 2.dp).testTag("thermal_action_${tip.actionTarget.name.lowercase()}"))
+                        }
+                    }
+                }
             }
         }
     }
 }
 
-@Composable private fun ThermalTile(label: String, temp: String, src: String, accent: Color, modifier: Modifier = Modifier) = Column(modifier.background(accent.copy(alpha = 0.09f), TileShape).padding(horizontal = 12.dp, vertical = 9.dp)) { Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(temp, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold); Text(src, style = MaterialTheme.typography.labelSmall, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-@Composable private fun PurityRingGauge(score: Int) { val p = MaterialTheme.colorScheme.primary; val s = MaterialTheme.colorScheme.secondary; val tr = MaterialTheme.colorScheme.surfaceVariant; val sweep = remember(p, s) { Brush.sweepGradient(listOf(p, s)) }; Box(Modifier.size(84.dp), contentAlignment = Alignment.Center) { Canvas(Modifier.fillMaxSize()) { val w = 9.dp.toPx(); val arc = Size(size.width - w, size.height - w); val tl = Offset(w / 2f, w / 2f); drawArc(tr, 135f, 270f, false, tl, arc, style = Stroke(w, cap = StrokeCap.Round)); drawArc(sweep, 135f, 270f * (score / 100f), false, tl, arc, style = Stroke(w, cap = StrokeCap.Round)) }; Column(horizontalAlignment = Alignment.CenterHorizontally) { Text("$score", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold); Text("纯净度", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } } }
-@Composable private fun MetricCard(icon: ImageVector, title: String, value: String, subtitle: String, accent: Color, onClick: () -> Unit, modifier: Modifier = Modifier) = Surface(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))) { Column(Modifier.padding(14.dp)) { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant); Icon(icon, title, tint = accent, modifier = Modifier.size(18.dp)) }; Spacer(Modifier.height(6.dp)); Text(value, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold); Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
+@Composable
+private fun MiniThermalTile(label: String, temp: String, detail: String?, accent: Color, modifier: Modifier = Modifier) {
+    Column(modifier.background(accent.copy(alpha = 0.09f), TileCorner).padding(horizontal = 8.dp, vertical = 6.dp)) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        Text(temp, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+        if (!detail.isNullOrBlank()) Text(detail, style = MaterialTheme.typography.labelSmall, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun ReadOnlyMetricTile(title: String, value: String, accent: Color, modifier: Modifier = Modifier) {
+    Row(modifier.background(accent.copy(alpha = 0.08f), TileCorner).padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = accent)
+    }
+}
+
+@Composable
+private fun CompactPurityGauge(score: Int) {
+    val p = MaterialTheme.colorScheme.primary; val s = MaterialTheme.colorScheme.secondary; val tr = MaterialTheme.colorScheme.surfaceVariant
+    val sweep = remember(p, s) { Brush.sweepGradient(listOf(p, s)) }
+    Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val w = 7.dp.toPx(); val arc = Size(size.width - w, size.height - w); val tl = Offset(w / 2f, w / 2f)
+            drawArc(tr, 135f, 270f, false, tl, arc, style = Stroke(w, cap = StrokeCap.Round))
+            drawArc(sweep, 135f, 270f * (score / 100f), false, tl, arc, style = Stroke(w, cap = StrokeCap.Round))
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("$score", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+            Text("纯净度", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun CompactMetricCard(icon: ImageVector, title: String, value: String, subtitle: String?, accent: Color, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f))) {
+        Column(Modifier.padding(horizontal = 11.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Icon(icon, title, tint = accent, modifier = Modifier.size(16.dp))
+            }
+            Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+            if (!subtitle.isNullOrBlank()) Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun CompactPresetTile(id: String, title: String, subtitle: String?, count: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(onClick = onClick, modifier = modifier.testTag("apply_$id"), shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(4.dp))
+                TunerBadge("${count}项", MaterialTheme.colorScheme.primary)
+            }
+            if (!subtitle.isNullOrBlank()) Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.AutoFixHigh, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("立即应用", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
+            }
+        }
+    }
+}

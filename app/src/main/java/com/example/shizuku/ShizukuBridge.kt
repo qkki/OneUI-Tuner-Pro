@@ -32,41 +32,110 @@ class TunerShellService : ITunerShellService.Stub() {
 }
 
 class ShizukuBridge(private val context: Context) {
-    companion object { const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"; private const val REQ_CODE = 1085 }
+    companion object {
+        const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
+        val SHIZUKU_PACKAGES = listOf(SHIZUKU_PACKAGE, "moe.shizuku.plus", "io.github.vvb2060.shizuku", "rikka.sui", "moe.shizuku.manager")
+        private const val SHIZUKU_V23_PERMISSION = "moe.shizuku.manager.permission.API_V23"
+        private const val REQ_CODE = 1085
+
+        fun resolveStatus(binderAlive: Boolean, permGranted: Boolean, pkgInstalled: Boolean): ShizukuStatus = when {
+            binderAlive && permGranted -> ShizukuStatus.READY
+            binderAlive -> ShizukuStatus.PERMISSION_REQUIRED
+            pkgInstalled -> ShizukuStatus.SERVICE_NOT_RUNNING
+            else -> ShizukuStatus.NOT_INSTALLED
+        }
+    }
+
     private val _status = MutableStateFlow(ShizukuStatus.NOT_INSTALLED); val status: StateFlow<ShizukuStatus> = _status.asStateFlow()
     private val bindMutex = Mutex(); @Volatile private var boundService: ITunerShellService? = null; @Volatile private var pendingBind: CompletableDeferred<ITunerShellService?>? = null
+    @Volatile private var cachedPermGranted = false
+    @Volatile private var testExecutor: (suspend (String) -> ShellExecutionResult)? = null
+    private val prewarmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val userServiceArgs by lazy { Shizuku.UserServiceArgs(ComponentName(context.packageName, TunerShellService::class.java.name)).daemon(false).processNameSuffix("tuner_shell").debuggable(BuildConfig.DEBUG).version(BuildConfig.VERSION_CODE) }
     private val serviceConn = object : ServiceConnection {
         override fun onServiceConnected(n: ComponentName?, s: IBinder?) { boundService = s?.let { ITunerShellService.Stub.asInterface(it) }; pendingBind?.complete(boundService); pendingBind = null }
         override fun onServiceDisconnected(n: ComponentName?) { boundService = null; pendingBind?.complete(null); pendingBind = null }
     }
     private val binderRx = Shizuku.OnBinderReceivedListener { refreshStatus() }
-    private val binderDead = Shizuku.OnBinderDeadListener { boundService = null; refreshStatus() }
-    private val permRx = Shizuku.OnRequestPermissionResultListener { c, _ -> if (c == REQ_CODE) refreshStatus() }
+    private val binderDead = Shizuku.OnBinderDeadListener { boundService = null; cachedPermGranted = false; refreshStatus() }
+    private val permRx = Shizuku.OnRequestPermissionResultListener { c, g -> if (c == REQ_CODE) { cachedPermGranted = g == PackageManager.PERMISSION_GRANTED; refreshStatus(grantedHint = cachedPermGranted) } }
 
-    fun register() { runCatching { Shizuku.addBinderReceivedListenerSticky(binderRx); Shizuku.addBinderDeadListener(binderDead); Shizuku.addRequestPermissionResultListener(permRx) }; refreshStatus() }
-    fun unregister() { runCatching { Shizuku.removeBinderReceivedListener(binderRx); Shizuku.removeBinderDeadListener(binderDead); Shizuku.removeRequestPermissionResultListener(permRx); if (boundService != null) Shizuku.unbindUserService(userServiceArgs, serviceConn, true) }; boundService = null }
-    fun isShizukuInstalled() = runCatching { context.packageManager.getPackageInfo(SHIZUKU_PACKAGE, 0); true }.getOrDefault(false)
-    private fun ping() = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
-    private fun hasPerm() = runCatching { !Shizuku.isPreV11() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED }.getOrDefault(false)
-
-    fun refreshStatus(): ShizukuStatus {
-        val inst = isShizukuInstalled()
-        if (inst && !ping()) runCatching { ShizukuProvider.requestBinderForNonProviderProcess(context) }
-        return when { !inst -> ShizukuStatus.NOT_INSTALLED; !ping() -> ShizukuStatus.SERVICE_NOT_RUNNING; !hasPerm() -> ShizukuStatus.PERMISSION_REQUIRED; else -> ShizukuStatus.READY }.also { _status.value = it }
+    fun setTestExecutorForUnitTest(executor: (suspend (String) -> ShellExecutionResult)?) {
+        testExecutor = executor
+        cachedPermGranted = executor != null
+        _status.value = if (executor != null) ShizukuStatus.READY else ShizukuStatus.NOT_INSTALLED
     }
 
-    fun requestPermission() { if (refreshStatus() == ShizukuStatus.PERMISSION_REQUIRED) runCatching { Shizuku.requestPermission(REQ_CODE) } }
+    fun register() { runCatching { Shizuku.addBinderReceivedListenerSticky(binderRx); Shizuku.addBinderDeadListener(binderDead); Shizuku.addRequestPermissionResultListener(permRx) }; refreshStatus() }
+    fun unregister() { prewarmScope.cancel(); runCatching { Shizuku.removeBinderReceivedListener(binderRx); Shizuku.removeBinderDeadListener(binderDead); Shizuku.removeRequestPermissionResultListener(permRx); if (boundService != null) Shizuku.unbindUserService(userServiceArgs, serviceConn, true) }; boundService = null; cachedPermGranted = false }
+    fun findInstalledShizukuPackage(): String? = SHIZUKU_PACKAGES.firstOrNull { pkg -> runCatching { context.packageManager.getPackageInfo(pkg, 0); true }.getOrDefault(false) } ?: runCatching { context.packageManager.resolveContentProvider("$SHIZUKU_PACKAGE.shizuku", 0)?.packageName }.getOrNull()
+    fun isShizukuInstalled() = findInstalledShizukuPackage() != null
+    private fun ping() = testExecutor != null || runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+    fun isReadyFast(): Boolean = testExecutor != null || (_status.value == ShizukuStatus.READY && ping())
+
+    private fun requestBinderIfNeeded() {
+        if (ping()) return
+        runCatching { Class.forName("rikka.sui.Sui").getMethod("init", String::class.java).invoke(null, context.packageName) }
+        runCatching { ShizukuProvider.requestBinderForNonProviderProcess(context) }
+    }
+
+    private fun hasPerm(grantedHint: Boolean = false): Boolean = runCatching {
+        if (testExecutor != null) return@runCatching true
+        if (!ping()) return@runCatching false
+        if (grantedHint || cachedPermGranted) return@runCatching true
+        val ok = when {
+            !Shizuku.isPreV11() -> Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+            context.checkSelfPermission(SHIZUKU_V23_PERMISSION) == PackageManager.PERMISSION_GRANTED -> true
+            Shizuku.getVersion() < 0 -> runCatching { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED }.getOrDefault(false)
+            else -> false
+        }
+        if (ok) cachedPermGranted = true
+        ok
+    }.getOrDefault(false)
+
+    fun refreshStatus(grantedHint: Boolean = false): ShizukuStatus {
+        if (testExecutor != null) return ShizukuStatus.READY.also { _status.value = it }
+        if (!ping()) { cachedPermGranted = false; requestBinderIfNeeded() }
+        val alive = ping()
+        val perm = if (alive) hasPerm(grantedHint) else false
+        val inst = alive || isShizukuInstalled()
+        return resolveStatus(alive, perm, inst).also {
+            _status.value = it
+            if (it == ShizukuStatus.READY && boundService == null) prewarmScope.launch { getOrBind() }
+        }
+    }
+
+    suspend fun awaitBinderAndRefresh(timeoutMs: Long = 1000L): ShizukuStatus {
+        var st = refreshStatus()
+        if (st == ShizukuStatus.READY || st == ShizukuStatus.PERMISSION_REQUIRED) return st
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var step = 0
+        while (System.currentTimeMillis() < deadline) {
+            delay(120L)
+            step++
+            if (step == 2 || step == 5) requestBinderIfNeeded()
+            st = refreshStatus()
+            if (st == ShizukuStatus.READY || st == ShizukuStatus.PERMISSION_REQUIRED) return st
+        }
+        return st
+    }
+
+    fun requestPermission(): ShizukuStatus {
+        val st = refreshStatus()
+        if (st == ShizukuStatus.PERMISSION_REQUIRED) runCatching { Shizuku.requestPermission(REQ_CODE) }
+        return st
+    }
 
     private suspend fun getOrBind(): ITunerShellService? = bindMutex.withLock {
         boundService?.takeIf { it.asBinder().pingBinder() }?.let { return@withLock it }
-        if (refreshStatus() != ShizukuStatus.READY) return@withLock null
+        if (!isReadyFast() && refreshStatus() != ShizukuStatus.READY) return@withLock null
         val d = CompletableDeferred<ITunerShellService?>().also { pendingBind = it }
         if (!runCatching { Shizuku.bindUserService(userServiceArgs, serviceConn); true }.getOrDefault(false)) { pendingBind = null; return@withLock null }
         withTimeoutOrNull(4500L) { d.await() }
     }
 
     suspend fun executeShell(command: String): ShellExecutionResult = withContext(Dispatchers.IO) {
+        testExecutor?.let { return@withContext it(command) }
         val svc = getOrBind() ?: return@withContext ShellExecutionResult(-1, "", "Shizuku 服务未授权或未运行")
         runCatching {
             val raw = svc.exec(command); val nl = raw.indexOf('\n'); if (nl < 0) return@runCatching ShellExecutionResult(-1, "", raw)
