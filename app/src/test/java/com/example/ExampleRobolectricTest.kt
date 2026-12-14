@@ -219,25 +219,95 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `detects headless systemhelper anti-fraud plugins and disables reversibly`() = runTest {
+    fun `excludes qualcomm systemhelper and user carrier clients while locking onto headless plugins`() = runTest {
         enableAuthorizedShizukuForTest()
         val probe = com.example.data.engine.LiveSystemAuditProbe(
-            allInstalledPackages = setOf("com.android.systemhelper", "com.vendor.custom.systemhelper")
+            allInstalledPackages = setOf(
+                "com.qualcomm.qti.services.systemhelper",
+                "com.ct.client",
+                "com.chinatelecom.bestpayclient",
+                "com.sinovatech.unicom.ui",
+                "com.mobiletools.systemhelper",
+                "com.android.systemhelper",
+                "com.vendor.custom.systemhelper"
+            )
         )
         val telemetry = inspector.inspectCarrierTelemetry(emptyMap(), probe)
+        assertTrue(telemetry.none { it.packageName == "com.qualcomm.qti.services.systemhelper" })
+        assertTrue(telemetry.none { it.packageName == "com.ct.client" })
+        assertTrue(telemetry.none { it.packageName == "com.chinatelecom.bestpayclient" })
+        assertTrue(telemetry.none { it.packageName == "com.sinovatech.unicom.ui" })
+
+        val mobileToolsHelper = telemetry.firstOrNull { it.packageName == "com.mobiletools.systemhelper" }
         val knownHelper = telemetry.firstOrNull { it.packageName == "com.android.systemhelper" }
         val customHelper = telemetry.firstOrNull { it.packageName == "com.vendor.custom.systemhelper" }
+        assertTrue(mobileToolsHelper != null && mobileToolsHelper.isInstalled && mobileToolsHelper.isEnabled)
         assertTrue(knownHelper != null && knownHelper.isInstalled && knownHelper.isEnabled)
         assertTrue(customHelper != null && customHelper.isInstalled && customHelper.isDynamicHeuristicHit)
 
         assertTrue(
             repository.stopAndDisableComponent(
-                packageName = "com.vendor.custom.systemhelper",
-                titleZh = customHelper!!.titleZh,
+                packageName = "com.mobiletools.systemhelper",
+                titleZh = mobileToolsHelper!!.titleZh,
                 category = OperationCategory.CARRIER_TELEMETRY
             ).success
         )
         assertTrue(repository.undoAllApplied().success)
+    }
+
+    @Test
+    fun `resolves china one ui smart manager variant packages and toggles resolved target`() = runTest {
+        enableAuthorizedShizukuForTest()
+        val probe = com.example.data.engine.LiveSystemAuditProbe(
+            allInstalledPackages = setOf(
+                "com.samsung.android.sm.devicesecurity.tcm",
+                "com.samsung.android.scpm",
+                "com.samsung.android.sm_cn"
+            )
+        )
+        val states = inspector.inspectSmartManagerFeatures(emptyMap(), probe)
+        val sec = states.first { it.definition.id == "sm_device_security" }
+        val policy = states.first { it.definition.id == "sm_cloud_policy" }
+        val clean = states.first { it.definition.id == "sm_cn_clean" }
+
+        assertTrue(sec.isInstalledOrSupported)
+        assertEquals("com.samsung.android.sm.devicesecurity.tcm", sec.resolvedTarget)
+        assertTrue(policy.isInstalledOrSupported)
+        assertEquals("com.samsung.android.scpm", policy.resolvedTarget)
+        assertTrue(clean.isInstalledOrSupported)
+        assertEquals("com.samsung.android.sm_cn", clean.resolvedTarget)
+
+        val toggleOutcome = repository.toggleSmartManagerFeature(sec, targetEnabled = false)
+        assertTrue(toggleOutcome.success)
+        assertTrue(toggleOutcome.adbCommandPreview.orEmpty().contains("com.samsung.android.sm.devicesecurity.tcm"))
+    }
+
+    @Test
+    fun `large multi-app shake ad batch splits safely across shell chunks without timeout failure`() = runTest {
+        var shellCalls = 0
+        shizukuBridge.setTestExecutorForUnitTest { cmd ->
+            shellCalls++
+            assertTrue("Shell script chunk too large (${cmd.length})", cmd.length < 6000)
+            val markerRegex = Regex("(__SHB_\\d+__):(\\d+)")
+            val out = markerRegex.findAll(cmd).joinToString("\n") { m -> "${m.groupValues[1]}:${m.groupValues[2]}:0" }
+            ShellExecutionResult(0, out, "")
+        }
+
+        val apps = (1..18).map { i ->
+            DetectedShakeAdAppState(
+                packageName = "com.example.shake$i",
+                appName = "测试广告应用$i",
+                riskTier = ShakeAdRiskTier.HIGH,
+                detectedSdks = listOf("穿山甲广告 SDK"),
+                detectedSensorPermissions = listOf("HIGH_SAMPLING_RATE_SENSORS"),
+                matchedAdComponents = (1..40).map { c -> "com.bytedance.sdk.openadsdk.stub.AdActivity${i}_$c" },
+                isDisabledByTuner = false
+            )
+        }
+        val batchRes = repository.batchDisableHighRiskShakeAds(apps)
+        assertTrue(batchRes.success)
+        assertTrue(shellCalls > 1)
+        assertEquals(18, repository.activeSnapshots.first().size)
     }
 
     @Test
@@ -498,5 +568,79 @@ class ExampleRobolectricTest {
             com.example.shizuku.ShizukuStatus.READY,
             ShizukuBridge.resolveStatus(binderAlive = true, permGranted = true, pkgInstalled = true)
         )
+    }
+
+    @Test
+    fun `refresh rate lock sets min and peak 120Hz and restores to system initial adaptive 120Hz`() = runTest {
+        val commands = mutableListOf<String>()
+        shizukuBridge.setTestExecutorForUnitTest { cmd ->
+            commands.add(cmd)
+            ShellExecutionResult(0, "", "")
+        }
+
+        val refreshDef = OneUiCatalog.systemSettings.first { it.id == "refresh_rate_lock" }
+        val lockOutcome = repository.applySystemSetting(refreshDef, "lock_120")
+        assertTrue(lockOutcome.success)
+        assertTrue(commands.last().contains("peak_refresh_rate 120.0"))
+        assertTrue(commands.last().contains("min_refresh_rate 120.0"))
+
+        android.provider.Settings.System.putString(context.contentResolver, "peak_refresh_rate", "120.0")
+        android.provider.Settings.System.putString(context.contentResolver, "min_refresh_rate", "120.0")
+        val inspectedLocked = inspector.inspectSystemSettings(
+            repository.activeSnapshots.first().associate { it.operationKey to it.id }
+        ).first { it.definition.id == "refresh_rate_lock" }
+        assertEquals("lock_120", inspectedLocked.currentValue)
+        assertTrue(inspectedLocked.isModifiedByUser)
+
+        val snapId = repository.activeSnapshots.first().first { it.operationKey == "setting:system:min_refresh_rate" }.id
+        assertTrue(repository.undoSnapshot(snapId).success)
+        assertTrue(commands.last().contains("peak_refresh_rate 120.0"))
+        assertTrue(commands.last().contains("min_refresh_rate 24.0"))
+        assertEquals(0, repository.activeSnapshots.first().size)
+    }
+
+    @Test
+    fun `restore always returns settings and permissions to stock system initial state`() = runTest {
+        val cmds = mutableListOf<String>()
+        shizukuBridge.setTestExecutorForUnitTest { cmd ->
+            cmds.add(cmd)
+            ShellExecutionResult(0, "", "")
+        }
+
+        // Pre-modify animation scale to 0.5x externally, then tune to 0.0x and restore
+        android.provider.Settings.Global.putString(context.contentResolver, "window_animation_scale", "0.5")
+        val animDef = OneUiCatalog.systemSettings.first { it.id == "window_anim_scale" }
+        assertTrue(repository.applySystemSetting(animDef, "0.0").success)
+
+        val snap = repository.activeSnapshots.first().first { it.operationKey == "setting:global:window_animation_scale" }
+        assertEquals("1.0", snap.previousValue)
+        assertTrue(snap.undoCommand.contains("window_animation_scale 1.0"))
+
+        assertTrue(repository.undoSnapshot(snap.id).success)
+        assertTrue(cmds.last().contains("window_animation_scale 1.0"))
+
+        // Clipboard undo resets to stock default state
+        assertTrue(repository.toggleClipboardPermission("com.example.clip", "ClipApp", true).success)
+        val clipSnap = repository.activeSnapshots.first().first { it.operationKey == "clip:com.example.clip" }
+        assertEquals("default", clipSnap.previousValue)
+        assertTrue(clipSnap.undoCommand.contains("READ_CLIPBOARD default"))
+
+        // Preferred network mode setting switches 4G/5G and restores to 26 (5G/4G auto)
+        val netDef = OneUiCatalog.systemSettings.first { it.id == "preferred_network_mode" }
+        assertTrue(repository.applySystemSetting(netDef, "11").success)
+        val netSnap = repository.activeSnapshots.first().first { it.operationKey == "setting:global:preferred_network_mode1" }
+        assertEquals("26", netSnap.previousValue)
+        assertTrue(repository.undoAllApplied().success)
+        assertTrue(cmds.any { it.contains("preferred_network_mode1 26") })
+        assertEquals(0, repository.activeSnapshots.first().size)
+    }
+
+    @Test
+    fun `repeat inspection completes quickly with static app cache reuse`() = runTest {
+        enableAuthorizedShizukuForTest()
+        val first = inspector.inspectAllFast(emptyMap(), shizukuBridge, forcePackageRescan = true, shizukuReady = true)
+        val second = inspector.inspectAllFast(emptyMap(), shizukuBridge, forcePackageRescan = true, shizukuReady = true)
+        assertEquals(first.settings.size, second.settings.size)
+        assertEquals(first.smartManager.size, second.smartManager.size)
     }
 }

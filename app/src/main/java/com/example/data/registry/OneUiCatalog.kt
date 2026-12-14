@@ -11,13 +11,13 @@ data class TelemetryEntry(val packageName: String, val titleZh: String, val carr
 data class TuningPreset(val id: String, val titleZh: String, val subtitleZh: String, val settingIdsAndValues: List<Pair<String, String>>, val targetPackagesToDisable: List<String>)
 data class AdSdkSignature(val prefix: String, val sdkNameZh: String)
 enum class SmartManagerControlType(val labelZh: String) { PACKAGE_COMPONENT("独立组件开关"), SETTING_SWITCH("系统策略开关") }
-data class SmartManagerFeatureDef(val id: String, val titleZh: String, val subtitleZh: String, val controlType: SmartManagerControlType, val targetKeyOrPackage: String, val settingNamespace: SettingNamespace? = null, val enabledValue: String = "1", val disabledValue: String = "0", val defaultEnabled: Boolean = true, val riskLevel: ComponentRiskLevel = ComponentRiskLevel.SAFE)
+data class SmartManagerFeatureDef(val id: String, val titleZh: String, val subtitleZh: String, val controlType: SmartManagerControlType, val targetKeyOrPackage: String, val settingNamespace: SettingNamespace? = null, val enabledValue: String = "1", val disabledValue: String = "0", val defaultEnabled: Boolean = true, val riskLevel: ComponentRiskLevel = ComponentRiskLevel.SAFE, val candidatePackages: List<String> = listOf(targetKeyOrPackage))
 
 private fun opt(v: String, l: String) = SettingOption(v, l)
 private fun s(id: String, ns: SettingNamespace, k: String, t: String, d: String, sub: SettingSubcategory, o: List<SettingOption>, rec: String, def: String, direct: Boolean = false, oneUi: Boolean = false) = SystemSettingDefinition(id, ns, k, t, d, sub, o, rec, def, direct, oneUi)
 private fun b(p: String, t: String, c: BloatCategory, r: ComponentRiskLevel, d: String) = BloatwareEntry(p, t, c, r, d)
 private fun t(p: String, t: String, src: String, r: ComponentRiskLevel, d: String) = TelemetryEntry(p, t, src, r, d)
-private fun sm(id: String, t: String, s: String, type: SmartManagerControlType, key: String, ns: SettingNamespace? = null, defOn: Boolean = true, r: ComponentRiskLevel = ComponentRiskLevel.SAFE) = SmartManagerFeatureDef(id, t, s, type, key, ns, defaultEnabled = defOn, riskLevel = r)
+private fun sm(id: String, t: String, s: String, type: SmartManagerControlType, key: String, ns: SettingNamespace? = null, defOn: Boolean = true, r: ComponentRiskLevel = ComponentRiskLevel.SAFE, candidates: List<String> = listOf(key)) = SmartManagerFeatureDef(id, t, s, type, key, ns, defaultEnabled = defOn, riskLevel = r, candidatePackages = candidates)
 
 object OneUiCatalog {
     private val animOpts = listOf(opt("0.0", "关闭动画 (0.0x)"), opt("0.5", "极速响应 (0.5x)"), opt("0.85", "丝滑均衡 (0.85x)"), opt("1.0", "系统默认 (1.0x)"))
@@ -33,8 +33,10 @@ object OneUiCatalog {
         s("transition_anim_scale", SettingNamespace.GLOBAL, "transition_animation_scale", "过渡动画缩放倍速", "控制页面切换转场动画时长，0.5x 可显著提升跟手感。", SettingSubcategory.ANIMATION_TOUCH, animOpts, "0.5", "1.0"),
         s("animator_duration_scale", SettingNamespace.GLOBAL, "animator_duration_scale", "动画程序时长缩放", "调节控件状态切换、下拉控制中心和指纹波纹等内部动画速度。", SettingSubcategory.ANIMATION_TOUCH, animOpts, "0.5", "1.0"),
         s("haptic_feedback", SettingNamespace.SYSTEM, "haptic_feedback_enabled", "系统导航与触控震动反馈", "直接调整系统级触控震动开关（支持免 Shizuku 直接修改）。", SettingSubcategory.ANIMATION_TOUCH, listOf(opt("1", "开启震动 (1)"), opt("0", "关闭震动 (0)")), "1", "1", direct = true),
+        s("refresh_rate_lock", SettingNamespace.SYSTEM, "min_refresh_rate", "屏幕刷新率锁定 (120Hz / 自适应)", "同时锁定 min/peak_refresh_rate，支持强锁 120Hz、省电 96Hz 或恢复自适应（支持免无线调试系统直写）。", SettingSubcategory.ANIMATION_TOUCH, listOf(opt("lock_120", "强制锁定 120Hz"), opt("lock_96", "锁定 96Hz"), opt("adaptive_120", "自适应 120Hz (初始)"), opt("lock_60", "锁定 60Hz (续航)")), "lock_120", "adaptive_120", direct = true, oneUi = true),
         s("screen_timeout", SettingNamespace.SYSTEM, "screen_off_timeout", "屏幕自动熄屏时间微调", "快捷设定屏幕无操作自动锁定时间，支持系统设置直写与一键还原。", SettingSubcategory.ANIMATION_TOUCH, listOf(opt("30000", "30 秒"), opt("60000", "1 分钟"), opt("120000", "2 分钟"), opt("300000", "5 分钟")), "60000", "30000", direct = true),
         s("cached_apps_freezer", SettingNamespace.GLOBAL, "cached_apps_freezer", "暂停执行已缓存应用 (墓碑省电)", "在底层 cgroup 冻结已退到后台的缓存进程，消除后台 CPU 空转与唤醒耗电。", SettingSubcategory.PRIVACY_NETWORK, listOf(opt("enabled", "强制开启冻结"), opt("device_default", "跟随系统默认"), opt("disabled", "关闭冻结")), "enabled", "device_default"),
+        s("preferred_network_mode", SettingNamespace.GLOBAL, "preferred_network_mode1", "移动信号 5G / 4G 网络模式偏好", "在系统微调中切换主卡首选网络制式，支持 Shizuku 或已授 WRITE_SECURE_SETTINGS 直改并随时还原初始。", SettingSubcategory.PRIVACY_NETWORK, listOf(opt("26", "5G/4G 自动 (初始)"), opt("11", "锁定 4G (LTE Only)"), opt("23", "仅 5G (NR Only)")), "26", "26", oneUi = true),
         s("low_power_mode", SettingNamespace.GLOBAL, "low_power", "系统省电模式全局开关", "开启后限制后台同步、传感器高频唤醒及非必要动画，显著延长续航。", SettingSubcategory.PRIVACY_NETWORK, listOf(opt("1", "开启省电模式 (1)"), opt("0", "关闭省电模式 (0)")), "1", "0"),
         s("app_auto_restriction", SettingNamespace.GLOBAL, "app_auto_restriction_enabled", "后台高耗电自动限制", "自动收紧异常耗电与高频唤醒后台应用的运行配额。", SettingSubcategory.PRIVACY_NETWORK, listOf(opt("true", "自动限制 (true)"), opt("false", "关闭限制 (false)")), "true", "true"),
         s("private_dns", SettingNamespace.GLOBAL, "private_dns_mode", "加密私人 DNS 模式", "减少运营商 DNS 劫持与明文域名嗅探，国行可配合国内 DoT 服务器。", SettingSubcategory.PRIVACY_NETWORK, listOf(opt("opportunistic", "自动尝试加密"), opt("off", "关闭私人 DNS"), opt("hostname", "指定加密主机")), "opportunistic", "opportunistic"),
@@ -79,21 +81,15 @@ object OneUiCatalog {
         t("com.sec.android.soagent", "Software Update Agent 软件更新代理", "系统更新遥测", ComponentRiskLevel.CAUTION, "向更新服务器汇报当前 ROM 版本、CSC 区域及设备激活状态。"),
         t("com.samsung.android.beaconmanager", "BeaconManager 蓝牙信标探测服务", "近场感知遥测", ComponentRiskLevel.SAFE, "后台监听周围 BLE 商业信标广播并唤醒关联服务。"),
         t("com.samsung.android.ipsgeofence", "IPS 地理围栏位置监听服务", "位置场景遥测", ComponentRiskLevel.SAFE, "在后台维护地理围栏触发器以推送场景化通知与服务卡片。"),
-        t("com.chinamobile.mcloud", "中国移动和彩云 / 预装服务", "中国移动 CMCC", ComponentRiskLevel.SAFE, "移动定制终端常驻备份及云端账号同步进程。"),
         t("com.cmcc.mid.softsim", "中国移动 SoftSIM / 号卡认证代理", "中国移动 CMCC", ComponentRiskLevel.SAFE, "移动一键认证与 SIM 卡状态检测后台组件。"),
-        t("com.cmcc.ccs", "中国移动融合通信 (RCS/CCS) 服务", "中国移动 CMCC", ComponentRiskLevel.CAUTION, "移动 5G 消息/增强通话背景通道，不用 5G 富媒体消息可按需停用。"),
-        t("com.chinamobile.cmcc", "中国移动客户端预置组件", "中国移动 CMCC", ComponentRiskLevel.SAFE, "国行移动渠道推送与流量统计组件。"),
-        t("com.chinaunicom.wo", "中国联通沃服务 / 定制通道", "中国联通 CUCC", ComponentRiskLevel.SAFE, "联通增值业务探测及渠道推送服务。"),
-        t("com.sinovatech.unicom.ui", "中国联通官方客户端预装组件", "中国联通 CUCC", ComponentRiskLevel.SAFE, "联通营业厅及后台活动唤醒服务。"),
-        t("com.ct.client", "中国电信营业厅及翼服务", "中国电信 CTCC", ComponentRiskLevel.SAFE, "电信定制机后台统计与话费活动推送服务。"),
         t("com.chinatelecom.esim", "中国电信 eSIM / 自注册遥测", "中国电信 CTCC", ComponentRiskLevel.CAUTION, "开卡与换卡时自动向电信自注册平台上报设备 IMEI 与网络状态。"),
-        t("com.chinatelecom.bestpayclient", "翼支付预装金融组件", "中国电信 CTCC", ComponentRiskLevel.SAFE, "电信渠道预装支付与营销唤醒组件。"),
-        t("com.android.systemhelper", "SystemHelper 运营商反诈与系统辅助插件", "运营商反诈 / SystemHelper", ComponentRiskLevel.CAUTION, "近期国行机型与运营商下发的无图标后台辅助/反诈插件，可能常驻检测应用安装与网络行为，停用前支持随时一键还原。"),
-        t("com.samsung.android.systemhelper", "三星定制 SystemHelper 插件", "运营商反诈 / SystemHelper", ComponentRiskLevel.CAUTION, "面向国行 One UI 渠道的 SystemHelper 后台服务组件，可按需冻结并支持完整还原。"),
-        t("com.sec.android.systemhelper", "SEC SystemHelper 后台服务", "运营商反诈 / SystemHelper", ComponentRiskLevel.CAUTION, "系统底层关联的 SystemHelper 服务模块，可随时停用或恢复。"),
-        t("com.cmcc.systemhelper", "中国移动 SystemHelper 插件", "中国移动 / 反诈插件", ComponentRiskLevel.SAFE, "移动渠道关联的系统辅助与反诈检测组件。"),
-        t("com.chinaunicom.systemhelper", "中国联通 SystemHelper 插件", "中国联通 / 反诈插件", ComponentRiskLevel.SAFE, "联通渠道关联的系统辅助与反诈检测组件。"),
-        t("com.chinatelecom.systemhelper", "中国电信 SystemHelper 插件", "中国电信 / 反诈插件", ComponentRiskLevel.SAFE, "电信渠道关联的系统辅助与反诈检测组件。"),
+        t("com.mobiletools.systemhelper", "MobileTools SystemHelper 运营商采集插件", "运营商 DM / 反诈插件", ComponentRiskLevel.CAUTION, "无桌面图标的国行系统级运营商终端采集组件（已精准排除高通底层系统服务）。"),
+        t("com.android.systemhelper", "SystemHelper 运营商反诈与系统辅助插件", "运营商反诈 / SystemHelper", ComponentRiskLevel.CAUTION, "国行机型与运营商下发的无图标后台辅助/反诈插件，支持随时冻结与还原。"),
+        t("com.samsung.android.systemhelper", "三星定制 SystemHelper 插件", "运营商反诈 / SystemHelper", ComponentRiskLevel.CAUTION, "面向国行 One UI 渠道的 SystemHelper 后台服务组件。"),
+        t("com.sec.android.systemhelper", "SEC SystemHelper 后台服务", "运营商反诈 / SystemHelper", ComponentRiskLevel.CAUTION, "系统关联的无图标 SystemHelper 服务模块。"),
+        t("com.cmcc.systemhelper", "中国移动 SystemHelper 插件", "中国移动 / 反诈插件", ComponentRiskLevel.SAFE, "移动渠道关联的无图标系统辅助与反诈检测组件。"),
+        t("com.chinaunicom.systemhelper", "中国联通 SystemHelper 插件", "中国联通 / 反诈插件", ComponentRiskLevel.SAFE, "联通渠道关联的无图标系统辅助与反诈检测组件。"),
+        t("com.chinatelecom.systemhelper", "中国电信 SystemHelper 插件", "中国电信 / 反诈插件", ComponentRiskLevel.SAFE, "电信渠道关联的无图标系统辅助与反诈检测组件。"),
         t("com.samsung.android.antifraud", "三星内置反诈检测组件", "反诈插件 / 安全策略", ComponentRiskLevel.CAUTION, "系统内嵌网络/应用风控与反诈上报服务组件。")
     )
 
@@ -116,13 +112,13 @@ object OneUiCatalog {
     ).map { AdSdkSignature(it.first, it.second) }
 
     val smartManagerFeatures: List<SmartManagerFeatureDef> = listOf(
-        sm("sm_device_security", "设备保护与安全扫描引擎", "控制国行智能管理器内置病毒/安装包云端扫描组件（停用不影响基础安装与系统流畅度）。", SmartManagerControlType.PACKAGE_COMPONENT, "com.samsung.android.sm.devicesecurity"),
-        sm("sm_cloud_policy", "智能管理器云端策略同步 (SM Policy)", "管控向三星服务器定期拉取后台限制名单、流量校准与耗电策略的后台代理。", SmartManagerControlType.PACKAGE_COMPONENT, "com.samsung.android.sm.policy"),
-        sm("sm_cn_clean", "国行定制垃圾清理与加速引擎", "独立开关国行版智能管理器集成的存储扫描/垃圾清理扩展包。", SmartManagerControlType.PACKAGE_COMPONENT, "com.samsung.android.sm.cn"),
+        sm("sm_device_security", "设备保护与安全扫描引擎", "控制国行智能管理器内置病毒/安装包云端扫描组件（自动兼容 tcm/cn/标准版包名）。", SmartManagerControlType.PACKAGE_COMPONENT, "com.samsung.android.sm.devicesecurity", candidates = listOf("com.samsung.android.sm.devicesecurity.tcm", "com.samsung.android.sm.devicesecurity.cn", "com.samsung.android.sm.devicesecurity")),
+        sm("sm_cloud_policy", "智能管理器云端策略同步 (SCPM / SM Policy)", "管控向三星服务器定期拉取后台限制名单、流量校准与耗电策略的后台代理。", SmartManagerControlType.PACKAGE_COMPONENT, "com.samsung.android.sm.policy", candidates = listOf("com.samsung.android.sm.policy", "com.samsung.android.scpm", "com.samsung.android.sm.policymanager")),
+        sm("sm_cn_clean", "国行定制垃圾清理与加速引擎", "独立开关国行版智能管理器集成的存储扫描/垃圾清理扩展包 (sm_cn / cleaner)。", SmartManagerControlType.PACKAGE_COMPONENT, "com.samsung.android.sm_cn", candidates = listOf("com.samsung.android.sm_cn", "com.samsung.android.sm.cleaner", "com.samsung.android.cleanengine", "com.samsung.android.sm.cn")),
         sm("sm_adaptive_battery", "自适应电池与未使用应用自动休眠", "控制智能管理器根据使用频率自动将应用放入深度休眠队列的开关。", SmartManagerControlType.SETTING_SWITCH, "adaptive_battery_management_enabled", SettingNamespace.GLOBAL, defOn = true),
         sm("sm_app_standby", "智能管理器应用待机分级 (App Standby)", "关闭后可避免即时通讯或工具类应用被系统静默降级延迟收消息。", SmartManagerControlType.SETTING_SWITCH, "app_standby_enabled", SettingNamespace.GLOBAL, defOn = true),
         sm("sm_enhanced_processing", "智能管理器「增强处理」性能调度", "独立开启或关闭 One UI 8.5 更高 CPU 响应调度（非游戏应用更跟手）。", SmartManagerControlType.SETTING_SWITCH, "sem_enhanced_processing", SettingNamespace.GLOBAL, defOn = false),
         sm("sm_auto_restart", "自动优化与定时自动重启", "独立启用或停用智能管理器夜间自动清理并重启设备的调度策略。", SmartManagerControlType.SETTING_SWITCH, "auto_restart_enabled", SettingNamespace.SYSTEM, defOn = false),
-        sm("sm_core_suite", "三星智能管理器主界面与常驻服务", "总控国行智能管理器主包（停用将同时隐藏电池/存储/内存卡片，建议优先仅关闭上方子模块）。", SmartManagerControlType.PACKAGE_COMPONENT, "com.samsung.android.lool", r = ComponentRiskLevel.CAUTION)
+        sm("sm_core_suite", "三星智能管理器主界面与常驻服务", "总控智能管理器主包（停用将隐藏电池/存储/内存卡片，建议优先仅关闭上方子模块）。", SmartManagerControlType.PACKAGE_COMPONENT, "com.samsung.android.lool", r = ComponentRiskLevel.CAUTION, candidates = listOf("com.samsung.android.lool", "com.samsung.android.sm_cn", "com.samsung.android.sm"))
     )
 }

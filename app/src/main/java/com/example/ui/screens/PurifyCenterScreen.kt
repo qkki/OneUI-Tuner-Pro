@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -11,7 +14,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.*
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.engine.*
@@ -55,6 +60,7 @@ fun PurifyCenterScreen(
     val appQ = uiState.appSearchQuery.trim()
     val compQ = uiState.componentSearchQuery.trim()
     val onlyInst = uiState.preferences.onlyShowInstalled
+    val haptic = LocalHapticFeedback.current
 
     val apps = remember(uiState.managedApps, appQ, uiState.appFilter) {
         uiState.managedApps.filter { a ->
@@ -97,20 +103,24 @@ fun PurifyCenterScreen(
                 }
             }
             val saver = uiState.deviceProfile?.isDataSaverEnabled == true
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, (if (saver) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline).copy(alpha = 0.65f)),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("省流模式", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
-                    Spacer(Modifier.width(6.dp))
-                    Switch(saver, onToggleGlobalDataSaver, Modifier.testTag("global_data_saver_switch"))
-                }
-                FilledTonalButton(onBatchRestrictClipboard, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), modifier = Modifier.testTag("batch_restrict_clipboard_button")) {
-                    Text("一键限剪贴板", style = MaterialTheme.typography.labelMedium)
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("省流模式", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                        TunerSwitch(saver, { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onToggleGlobalDataSaver(it) }, Modifier.testTag("global_data_saver_switch"))
+                    }
+                    FilledTonalButton({ haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onBatchRestrictClipboard() }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), modifier = Modifier.testTag("batch_restrict_clipboard_button")) {
+                        Text("一键限剪贴板", style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
             if (apps.isEmpty()) {
@@ -136,9 +146,9 @@ fun PurifyCenterScreen(
                     Text("已检出 ${shake.size} 款广告组件应用", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                 } else {
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        Switch(onlyInst, onToggleOnlyInstalled, Modifier.testTag("only_installed_switch"))
-                        Spacer(Modifier.width(6.dp))
-                        Text("仅看已安装", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        TunerSwitch(onlyInst, { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onToggleOnlyInstalled(it) }, Modifier.testTag("only_installed_switch"))
+                        Spacer(Modifier.width(8.dp))
+                        Text("仅看已安装", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
                     }
                 }
                 FilledTonalButton(
@@ -184,8 +194,9 @@ private fun UnifiedAppControlCard(
     onSelectNet: (AppNetworkMode) -> Unit
 ) {
     val ctx = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val anyControlled = app.isBackgroundRestrictedByTuner || app.isClipboardRestrictedByTuner || app.isNetworkRestrictedByTuner
-    TunerCard(highlighted = anyControlled, accentOverride = if (app.networkMode == AppNetworkMode.BLOCK_ALL) MaterialTheme.colorScheme.error.copy(alpha = 0.55f) else null) {
+    TunerCard(highlighted = anyControlled, accentOverride = if (app.networkMode == AppNetworkMode.BLOCK_ALL) MaterialTheme.colorScheme.error.copy(alpha = 0.55f) else null, modifier = Modifier.animateContentSize(spring(stiffness = Spring.StiffnessMedium))) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Column(Modifier.weight(1f)) {
                 Text(app.appName, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -206,24 +217,24 @@ private fun UnifiedAppControlCard(
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (app.isBackgroundRestrictedByTuner) {
-                OutlinedButton({ onToggleBg(false) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), modifier = Modifier.weight(1f).testTag("unrestrict_${app.packageName}")) {
+                OutlinedButton({ haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onToggleBg(false) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), modifier = Modifier.weight(1f).testTag("unrestrict_${app.packageName}")) {
                     Text("恢复后台", maxLines = 1)
                 }
             } else {
-                Button({ onToggleBg(true) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), modifier = Modifier.weight(1f).testTag("restrict_${app.packageName}")) {
+                Button({ haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onToggleBg(true) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), modifier = Modifier.weight(1f).testTag("restrict_${app.packageName}")) {
                     Text("限后台", maxLines = 1)
                 }
             }
             if (app.isClipboardRestrictedByTuner) {
-                OutlinedButton({ onToggleClip(false) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), modifier = Modifier.weight(1f).testTag("allow_clip_${app.packageName}")) {
+                OutlinedButton({ haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onToggleClip(false) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), modifier = Modifier.weight(1f).testTag("allow_clip_${app.packageName}")) {
                     Text("开剪贴板", maxLines = 1)
                 }
             } else {
-                FilledTonalButton({ onToggleClip(true) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), modifier = Modifier.weight(1f).testTag("block_clip_${app.packageName}")) {
+                FilledTonalButton({ haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onToggleClip(true) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), modifier = Modifier.weight(1f).testTag("block_clip_${app.packageName}")) {
                     Text("禁剪贴板", maxLines = 1)
                 }
             }
-            FilledTonalButton(onForceStop, colors = ButtonDefaults.filledTonalButtonColors(MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.error), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), modifier = Modifier.testTag("forcestop_${app.packageName}")) {
+            FilledTonalButton({ haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onForceStop() }, colors = ButtonDefaults.filledTonalButtonColors(MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.error), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), modifier = Modifier.testTag("forcestop_${app.packageName}")) {
                 Icon(Icons.Rounded.PowerSettingsNew, "强行停止", Modifier.size(16.dp))
             }
         }
@@ -233,7 +244,7 @@ private fun UnifiedAppControlCard(
                 NET_OPTIONS.forEachIndexed { idx, (m, lb, pfx) ->
                     SegmentedButton(
                         selected = app.networkMode == m,
-                        onClick = { if (app.networkMode != m) onSelectNet(m) },
+                        onClick = { if (app.networkMode != m) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSelectNet(m) } },
                         shape = SegmentedButtonDefaults.itemShape(idx, 3),
                         colors = if (m == AppNetworkMode.BLOCK_ALL) SegmentedButtonDefaults.colors(activeContainerColor = MaterialTheme.colorScheme.errorContainer, activeContentColor = MaterialTheme.colorScheme.error) else SegmentedButtonDefaults.colors(),
                         modifier = Modifier.testTag("$pfx${app.packageName}")
@@ -254,7 +265,7 @@ private fun ShakeAdCard(app: DetectedShakeAdAppState, showDetails: Boolean, onDi
         app.riskTier == ShakeAdRiskTier.MEDIUM -> MaterialTheme.colorScheme.tertiary
         else -> MaterialTheme.colorScheme.primary
     }
-    TunerCard(accentOverride = tierColor.copy(alpha = 0.55f)) {
+    TunerCard(accentOverride = tierColor.copy(alpha = 0.55f), modifier = Modifier.animateContentSize(spring(stiffness = Spring.StiffnessMedium))) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Column(Modifier.weight(1f)) {
                 Text(app.appName, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -286,7 +297,7 @@ private fun ShakeAdCard(app: DetectedShakeAdAppState, showDetails: Boolean, onDi
 @Composable
 private fun BloatCard(item: DetectedBloatwareState, showDetails: Boolean, onDisable: () -> Unit, onRestore: () -> Unit) {
     val ctx = LocalContext.current
-    TunerCard(highlighted = item.isControlledOrDisabled) {
+    TunerCard(highlighted = item.isControlledOrDisabled, modifier = Modifier.animateContentSize(spring(stiffness = Spring.StiffnessMedium))) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Column(Modifier.weight(1f)) {
                 Text(item.installedAppLabel?.let { "$it · ${item.titleZh}" } ?: item.titleZh, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -317,7 +328,7 @@ private fun BloatCard(item: DetectedBloatwareState, showDetails: Boolean, onDisa
 private fun TelemetryCard(item: DetectedTelemetryState, showDetails: Boolean, onDisable: () -> Unit, onRestore: () -> Unit) {
     val ctx = LocalContext.current
     val ctrl = item.isControlledOrDisabled
-    TunerCard(accentOverride = when { ctrl -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f); item.isRunning -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f); else -> null }) {
+    TunerCard(accentOverride = when { ctrl -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f); item.isRunning -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f); else -> null }, modifier = Modifier.animateContentSize(spring(stiffness = Spring.StiffnessMedium))) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Column(Modifier.weight(1f)) {
                 Text(item.titleZh, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)

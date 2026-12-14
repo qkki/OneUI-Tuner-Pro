@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -91,7 +94,7 @@ private fun SnapshotCard(s: OperationSnapshotEntity, showDetails: Boolean, onUnd
     val isApp = s.status == OperationStatus.APPLIED
     val time = remember(s.updatedAtMillis) { ledgerFmt.get()?.format(Date(s.updatedAtMillis)) ?: "" }
 
-    TunerCard(highlighted = isApp) {
+    TunerCard(highlighted = isApp, modifier = Modifier.animateContentSize(spring(stiffness = Spring.StiffnessMedium))) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(s.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
@@ -117,7 +120,7 @@ private fun SnapshotCard(s: OperationSnapshotEntity, showDetails: Boolean, onUnd
         Spacer(Modifier.height(6.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(if (showDetails) "${s.category.labelZh} · ${s.executionMode.labelZh}" else s.category.labelZh, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (isApp) OutlinedButton(onUndo, Modifier.testTag("undo_snapshot_${s.id}")) { TunerIconLabel(Icons.AutoMirrored.Rounded.Undo, "撤销") }
+            if (isApp) OutlinedButton(onUndo, Modifier.testTag("undo_snapshot_${s.id}")) { TunerIconLabel(Icons.AutoMirrored.Rounded.Undo, "还原初始") }
             else FilledTonalButton(onRedo, Modifier.testTag("redo_snapshot_${s.id}")) { TunerIconLabel(Icons.AutoMirrored.Rounded.Redo, "重用") }
         }
     }

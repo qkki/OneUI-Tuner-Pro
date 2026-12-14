@@ -17,7 +17,7 @@ enum class BackgroundAppFilter(val labelZh: String) { ALL("全部"), RUNNING("�
 enum class LaunchGateState { CHECKING, READY, SETUP_REQUIRED }
 @Immutable data class TunerUiState(
     val launchGateState: LaunchGateState = LaunchGateState.CHECKING, val bypassedGate: Boolean = false, val deviceProfile: DeviceTelemetryProfile? = null,
-    val shizukuStatus: ShizukuStatus = ShizukuStatus.NOT_INSTALLED, val systemSettings: List<LiveSystemSettingState> = emptyList(),
+    val shizukuStatus: ShizukuStatus = ShizukuStatus.NOT_INSTALLED, val canWriteSecureSettings: Boolean = false, val systemSettings: List<LiveSystemSettingState> = emptyList(),
     val smartManagerFeatures: List<SmartManagerFeatureState> = emptyList(), val managedApps: List<ManagedAppState> = emptyList(),
     val bloatwareItems: List<DetectedBloatwareState> = emptyList(), val telemetryItems: List<DetectedTelemetryState> = emptyList(),
     val shakeAdApps: List<DetectedShakeAdAppState> = emptyList(), val allSnapshots: List<OperationSnapshotEntity> = emptyList(),
@@ -31,7 +31,7 @@ enum class LaunchGateState { CHECKING, READY, SETUP_REQUIRED }
 class TunerViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = TunerRepository(application, AppDatabase.getInstance(application).operationSnapshotDao(), ShizukuBridge(application), DeviceInspector(application))
     private val shizukuBridge = repository.shizukuBridge; private val prefsRepository = TunerPreferencesRepository(application)
-    private val _uiState = MutableStateFlow(TunerUiState()); val uiState: StateFlow<TunerUiState> = _uiState.asStateFlow()
+    private val _uiState = MutableStateFlow(TunerUiState(deviceProfile = repository.inspector.readDeviceProfile(), canWriteSecureSettings = repository.inspector.canWriteSecureSettings())); val uiState: StateFlow<TunerUiState> = _uiState.asStateFlow()
     private val _thermalState = MutableStateFlow(ThermalDiagnosticSnapshot()); val thermalState: StateFlow<ThermalDiagnosticSnapshot> = _thermalState.asStateFlow()
     private val inspectMutex = Mutex(); private var lastShizukuScanned = false; private var hasCompletedAnyScan = false
 
@@ -40,7 +40,7 @@ class TunerViewModel(application: Application) : AndroidViewModel(application) {
         when (val s = shizukuBridge.refreshStatus()) {
             ShizukuStatus.READY -> _uiState.update { it.copy(shizukuStatus = s, launchGateState = LaunchGateState.READY) }
             else -> viewModelScope.launch {
-                val settled = shizukuBridge.awaitBinderAndRefresh(900L)
+                val settled = shizukuBridge.awaitBinderAndRefresh(550L)
                 syncShizukuStatus(settled, allowChecking = false)
             }
         }
@@ -48,7 +48,7 @@ class TunerViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             uiState.map { it.launchGateState == LaunchGateState.SETUP_REQUIRED && !it.bypassedGate }.distinctUntilChanged().collectLatest { watching ->
                 if (watching) while (isActive) {
-                    delay(1800L)
+                    delay(1400L)
                     val st = shizukuBridge.refreshStatus()
                     if (st == ShizukuStatus.READY) { syncShizukuStatus(st, allowChecking = false); break }
                 }
@@ -71,14 +71,21 @@ class TunerViewModel(application: Application) : AndroidViewModel(application) {
         if (ready && !lastShizukuScanned) { lastShizukuScanned = true; refreshInspection(_uiState.value.allSnapshots, forceRescan = true) }
     }
     fun onResumeRefresh() = viewModelScope.launch {
-        val st = if (_uiState.value.shizukuStatus == ShizukuStatus.READY) shizukuBridge.refreshStatus() else shizukuBridge.awaitBinderAndRefresh(700L)
+        val st = if (_uiState.value.shizukuStatus == ShizukuStatus.READY) shizukuBridge.refreshStatus() else shizukuBridge.awaitBinderAndRefresh(450L)
         syncShizukuStatus(st, allowChecking = false); val s = _uiState.value
+        val profileNow = repository.inspector.readDeviceProfile()
+        _uiState.update { it.copy(deviceProfile = profileNow, canWriteSecureSettings = repository.inspector.canWriteSecureSettings()) }
         if (st == ShizukuStatus.READY && s.preferences.autoLockSettings && s.activeSnapshots.isNotEmpty() && hasCompletedAnyScan) refreshInspection(s.allSnapshots, forceRescan = false, checkDrift = true)
-        else refreshThermalOnly()
+        else {
+            if (!stReady(st) && s.bypassedGate) refreshInspection(s.allSnapshots, forceRescan = false, checkDrift = false, refreshThermal = true)
+            else refreshThermalOnly()
+        }
     }
+    private fun stReady(st: ShizukuStatus) = st == ShizukuStatus.READY
+
     fun recheckEnvironment() = viewModelScope.launch {
         _uiState.update { it.copy(isScanning = true) }
-        val st = shizukuBridge.awaitBinderAndRefresh(1200L); val ready = st == ShizukuStatus.READY
+        val st = shizukuBridge.awaitBinderAndRefresh(900L); val ready = st == ShizukuStatus.READY
         syncShizukuStatus(st, allowChecking = false)
         if (!ready) _uiState.update { it.copy(isScanning = false) }
     }
@@ -112,10 +119,11 @@ class TunerViewModel(application: Application) : AndroidViewModel(application) {
         if (refreshThermal || _thermalState.value.sampledAtMillis == 0L) {
             _thermalState.value = repository.inspector.inspectThermalDiagnostics(shizukuBridge, b.apps, b.settings, b.smartManager, activeTel)
         }
+        val canSecure = repository.inspector.canWriteSecureSettings()
         _uiState.update { cur ->
             val pre = if (!ready) b.settings.count { it.isDifferentFromDefault && !it.isModifiedByUser }
             else b.settings.count { it.isDifferentFromDefault && !it.isModifiedByUser } + b.smartManager.count { it.isModifiedOutsideDb } + b.bloat.count { it.isInstalled && !it.isEnabled && it.appliedSnapshotId == null } + b.telemetry.count { it.isInstalled && !it.isEnabled && it.appliedSnapshotId == null } + b.shakeAds.count { it.isDisabledByTuner && it.appliedSnapshotId == null } + b.apps.count { it.isBackgroundRestrictedByTuner && it.appliedSnapshotId == null } + b.apps.count { it.isClipboardRestrictedByTuner && it.clipboardSnapshotId == null } + b.apps.count { it.isNetworkRestrictedByTuner && it.networkSnapshotId == null }
-            cur.copy(deviceProfile = b.profile, systemSettings = b.settings, smartManagerFeatures = b.smartManager, managedApps = b.apps, bloatwareItems = b.bloat, telemetryItems = b.telemetry, shakeAdApps = b.shakeAds, installedBloatCount = b.bloat.count { it.isInstalled && it.isEnabled }, activeTelemetryCount = activeTel, activeShakeAdRiskCount = b.shakeAds.count { !it.isDisabledByTuner && it.riskTier != ShakeAdRiskTier.LOW }, restrictedClipboardCount = b.apps.count { it.isClipboardRestrictedByTuner }, restrictedNetworkCount = b.apps.count { it.isNetworkRestrictedByTuner }, preExistingModifiedCount = pre, isScanning = false, lastScanAtMillis = System.currentTimeMillis(), latestOutcome = if (restoredDrift > 0) OperationActionOutcome(true, "锁固守护：已自动恢复 $restoredDrift 项被系统重置的参数", execMode()) else cur.latestOutcome)
+            cur.copy(deviceProfile = b.profile, canWriteSecureSettings = canSecure, systemSettings = b.settings, smartManagerFeatures = b.smartManager, managedApps = b.apps, bloatwareItems = b.bloat, telemetryItems = b.telemetry, shakeAdApps = b.shakeAds, installedBloatCount = b.bloat.count { it.isInstalled && it.isEnabled }, activeTelemetryCount = activeTel, activeShakeAdRiskCount = b.shakeAds.count { !it.isDisabledByTuner && it.riskTier != ShakeAdRiskTier.LOW }, restrictedClipboardCount = b.apps.count { it.isClipboardRestrictedByTuner }, restrictedNetworkCount = b.apps.count { it.isNetworkRestrictedByTuner }, preExistingModifiedCount = pre, isScanning = false, lastScanAtMillis = System.currentTimeMillis(), latestOutcome = if (restoredDrift > 0) OperationActionOutcome(true, "锁固守护：已自动恢复 $restoredDrift 项被系统重置的参数", execMode()) else cur.latestOutcome)
         }
     }
 
@@ -131,12 +139,13 @@ class TunerViewModel(application: Application) : AndroidViewModel(application) {
         refreshInspection(_uiState.value.allSnapshots, forceRescan = false, checkDrift = false, refreshThermal = true)
     }
     fun openEnvironmentGuide() = viewModelScope.launch {
-        val st = shizukuBridge.awaitBinderAndRefresh(700L)
+        val st = shizukuBridge.awaitBinderAndRefresh(550L)
         if (st == ShizukuStatus.READY) syncShizukuStatus(st, allowChecking = false)
         else _uiState.update { it.copy(shizukuStatus = st, bypassedGate = false, launchGateState = LaunchGateState.SETUP_REQUIRED) }
     }
-    fun applySystemSetting(d: SystemSettingDefinition, v: String) = runAct { repository.applySystemSetting(d, v) }
+    fun applySystemSetting(d: SystemSettingDefinition, v: String) = runAct(true) { repository.applySystemSetting(d, v) }
     fun restoreSettingDefault(d: SystemSettingDefinition) = runAct(true) { repository.restoreSystemSettingDefault(d) }
+
     fun toggleSmartManagerFeature(f: SmartManagerFeatureState, on: Boolean) = runAct { repository.toggleSmartManagerFeature(f, on) }
     fun toggleBackgroundRestriction(a: ManagedAppState, r: Boolean) = runAct(!r && a.appliedSnapshotId == null) { repository.toggleBackgroundRestriction(a.packageName, a.appName, r) }
     fun toggleClipboardPermission(a: ManagedAppState, r: Boolean) = runAct(!r && a.clipboardSnapshotId == null) { repository.toggleClipboardPermission(a.packageName, a.appName, r) }
@@ -150,9 +159,9 @@ class TunerViewModel(application: Application) : AndroidViewModel(application) {
     fun restorePackageComponent(pkg: String, title: String) = runAct(true) { repository.restorePackageComponent(pkg, title) }
     fun applyPreset(id: String) = runAct { repository.applyPreset(id) }
     fun enableDeepPowerSaving() = runAct { repository.enableDeepPowerSaving(_uiState.value.managedApps) }
-    fun undoSnapshot(id: Long) = runAct { repository.undoSnapshot(id) }
-    fun redoSnapshot(id: Long) = runAct { repository.redoSnapshot(id) }
-    fun undoAllApplied() = runAct { repository.undoAllApplied() }
+    fun undoSnapshot(id: Long) = runAct(true) { repository.undoSnapshot(id) }
+    fun redoSnapshot(id: Long) = runAct(true) { repository.redoSnapshot(id) }
+    fun undoAllApplied() = runAct(true) { repository.undoAllApplied() }
     fun syncPreExistingChangesToLedger() = runAct { val s = _uiState.value; repository.syncPreExistingChangesToLedger(s.systemSettings, s.smartManagerFeatures, s.bloatwareItems, s.telemetryItems, s.shakeAdApps, s.managedApps) }
     fun batchRestrictThirdPartyClipboard() = runAct { repository.batchRestrictThirdPartyClipboard(_uiState.value.managedApps) }
     fun batchDisableHighRiskShakeAds() = runAct { repository.batchDisableHighRiskShakeAds(_uiState.value.shakeAdApps) }

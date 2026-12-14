@@ -22,12 +22,12 @@ class TunerShellService : ITunerShellService.Stub() {
     override fun exec(command: String): String = try {
         val p = ProcessBuilder("sh", "-c", command).redirectErrorStream(false).start()
         val timedOut = AtomicBoolean(false)
-        val watchdog = Thread { runCatching { Thread.sleep(15_000L); timedOut.set(true); if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) p.destroyForcibly() else p.destroy() } }.apply { isDaemon = true; start() }
+        val watchdog = Thread { runCatching { Thread.sleep(45_000L); timedOut.set(true); if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) p.destroyForcibly() else p.destroy() } }.apply { isDaemon = true; start() }
         var err = ""
         val errReader = Thread { err = runCatching { p.errorStream.bufferedReader().use(BufferedReader::readText) }.getOrDefault("") }.apply { start() }
         val out = runCatching { p.inputStream.bufferedReader().use(BufferedReader::readText) }.getOrDefault("")
         errReader.join(2_000L); val code = runCatching { p.waitFor() }.getOrDefault(-1); watchdog.interrupt()
-        if (timedOut.get()) "-1\nTIMEOUT\n指令执行超时" else "$code\n$out\u0000$err"
+        if (timedOut.get()) "-1\n$out\u0000指令执行超时${if (err.isNotBlank()) "：$err" else ""}" else "$code\n$out\u0000$err"
     } catch (t: Throwable) { "-1\n\u0000${t.message ?: "Execution failed"}" }
 }
 
@@ -105,13 +105,13 @@ class ShizukuBridge(private val context: Context) {
         }
     }
 
-    suspend fun awaitBinderAndRefresh(timeoutMs: Long = 1000L): ShizukuStatus {
+    suspend fun awaitBinderAndRefresh(timeoutMs: Long = 550L): ShizukuStatus {
         var st = refreshStatus()
         if (st == ShizukuStatus.READY || st == ShizukuStatus.PERMISSION_REQUIRED) return st
         val deadline = System.currentTimeMillis() + timeoutMs
         var step = 0
         while (System.currentTimeMillis() < deadline) {
-            delay(120L)
+            delay(if (step < 4) 40L else 75L)
             step++
             if (step == 2 || step == 5) requestBinderIfNeeded()
             st = refreshStatus()
@@ -147,14 +147,34 @@ class ShizukuBridge(private val context: Context) {
     suspend fun executeShellBatch(commands: List<String>): List<ShellExecutionResult> = withContext(Dispatchers.IO) {
         if (commands.size <= 1) return@withContext if (commands.isEmpty()) emptyList() else listOf(executeShell(commands.first()))
         val results = MutableList(commands.size) { ShellExecutionResult(-1, "", "未执行") }
-        var offset = 0
-        for (chunk in commands.chunked(25)) {
+        val chunks = ArrayList<List<Int>>()
+        var cur = ArrayList<Int>(12)
+        var curChars = 0
+        for (i in commands.indices) {
+            val len = commands[i].length
+            if (cur.isNotEmpty() && (cur.size >= 12 || curChars + len > 2400)) {
+                chunks.add(cur)
+                cur = ArrayList(12)
+                curChars = 0
+            }
+            cur.add(i)
+            curChars += len
+        }
+        if (cur.isNotEmpty()) chunks.add(cur)
+
+        for (indices in chunks) {
             val marker = "__SHB_${System.nanoTime()}__"
-            val script = buildString { chunk.forEachIndexed { idx, cmd -> append("{ ").append(cmd).append(" ; } >/dev/null 2>&1\necho \"").append(marker).append(':').append(idx).append(":$?\"\n") } }
+            val script = buildString {
+                indices.forEachIndexed { localIdx, cmdIdx ->
+                    append("{ ").append(commands[cmdIdx]).append(" ; } >/dev/null 2>&1\necho \"").append(marker).append(':').append(localIdx).append(":$?\"\n")
+                }
+            }
             val res = executeShell(script)
             val parsed = res.stdout.lineSequence().filter { it.startsWith(marker) }.mapNotNull { l -> l.split(':').takeIf { it.size == 3 }?.let { p -> p[1].toIntOrNull()?.let { i -> p[2].toIntOrNull()?.let { c -> i to c } } } }.toMap()
-            for (idx in chunk.indices) { val code = parsed[idx] ?: if (res.isSuccess) 0 else res.exitCode; results[offset + idx] = ShellExecutionResult(code, "", if (code == 0) "" else res.stderr) }
-            offset += chunk.size
+            indices.forEachIndexed { localIdx, cmdIdx ->
+                val code = parsed[localIdx] ?: if (res.isSuccess) 0 else res.exitCode
+                results[cmdIdx] = ShellExecutionResult(code, "", if (code == 0) "" else res.stderr)
+            }
         }
         results
     }

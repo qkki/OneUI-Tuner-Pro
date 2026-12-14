@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -15,6 +17,8 @@ import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -26,6 +30,7 @@ import com.example.ui.TunerUiState
 import com.example.ui.components.*
 import kotlinx.coroutines.delay
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private val CardCorner = RoundedCornerShape(18.dp)
 private val TileCorner = RoundedCornerShape(12.dp)
@@ -35,7 +40,6 @@ fun OverviewScreen(
     uiState: TunerUiState,
     thermal: ThermalDiagnosticSnapshot,
     onRefreshThermal: () -> Unit,
-    onRefreshScan: () -> Unit,
     onOpenShizukuGuide: () -> Unit,
     onEnablePowerSaver: () -> Unit,
     onUndoAll: () -> Unit,
@@ -63,14 +67,19 @@ fun OverviewScreen(
 
         Column(colMod, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!online) {
-                OfflineOverviewContent(uiState, thermal, showDetails, onRefreshThermal, onRefreshScan, onOpenShizukuGuide)
+                OfflineOverviewContent(
+                    uiState = uiState,
+                    thermal = thermal,
+                    showDetails = showDetails,
+                    onRefreshThermal = onRefreshThermal,
+                    onOpenShizukuGuide = onOpenShizukuGuide
+                )
             } else {
                 OnlineOverviewContent(
                     uiState = uiState,
                     thermal = thermal,
                     showDetails = showDetails,
                     onRefreshThermal = onRefreshThermal,
-                    onRefreshScan = onRefreshScan,
                     onOpenShizukuGuide = onOpenShizukuGuide,
                     onEnablePowerSaver = onEnablePowerSaver,
                     onUndoAll = onUndoAll,
@@ -92,12 +101,11 @@ private fun ColumnScope.OfflineOverviewContent(
     thermal: ThermalDiagnosticSnapshot,
     showDetails: Boolean,
     onRefreshThermal: () -> Unit,
-    onRefreshScan: () -> Unit,
     onOpenShizukuGuide: () -> Unit
 ) {
     val profile = uiState.deviceProfile
     Surface(shape = CardCorner, color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.48f))) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(12.dp).animateContentSize(spring(stiffness = Spring.StiffnessMedium)), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -112,13 +120,8 @@ private fun ColumnScope.OfflineOverviewContent(
             AnimatedVisibility(uiState.isScanning) {
                 LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp), color = MaterialTheme.colorScheme.primary, trackColor = MaterialTheme.colorScheme.surfaceVariant)
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onOpenShizukuGuide, modifier = Modifier.weight(1.4f).testTag("offline_connect_shizuku_button"), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
-                    TunerIconLabel(Icons.Rounded.VerifiedUser, "连接授权 Shizuku", 16.dp)
-                }
-                FilledTonalButton(onRefreshScan, enabled = !uiState.isScanning, modifier = Modifier.weight(1f).testTag("overview_rescan_button"), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
-                    TunerIconLabel(Icons.Rounded.Refresh, if (uiState.isScanning) "读取中" else "刷新", 16.dp)
-                }
+            Button(onOpenShizukuGuide, modifier = Modifier.fillMaxWidth().testTag("offline_connect_shizuku_button"), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+                TunerIconLabel(Icons.Rounded.VerifiedUser, "连接授权 Shizuku", 16.dp)
             }
         }
     }
@@ -143,11 +146,11 @@ private fun ColumnScope.OfflineOverviewContent(
     }
 
     Surface(shape = TileCorner, color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.48f), border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Lock, "离线限制说明", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Lock, "离线限制说明", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(17.dp))
             Spacer(Modifier.width(8.dp))
             Text(
-                if (showDetails) "离线模式仅展示可直接读取的设备概况、电池/系统温控、已安装包及直读设置；冻结、限权、省电与撤销需连接并授权 Shizuku。" else "离线只读模式：冻结、限权与还原功能需先授权 Shizuku。",
+                if (showDetails) "离线模式仅展示可直接读取的设备概况、电池/系统温控、已安装包及直读设置；冻结、限权与还原需先授权 Shizuku。" else "离线只读模式：冻结、限权与还原需先授权 Shizuku。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -161,7 +164,6 @@ private fun ColumnScope.OnlineOverviewContent(
     thermal: ThermalDiagnosticSnapshot,
     showDetails: Boolean,
     onRefreshThermal: () -> Unit,
-    onRefreshScan: () -> Unit,
     onOpenShizukuGuide: () -> Unit,
     onEnablePowerSaver: () -> Unit,
     onUndoAll: () -> Unit,
@@ -172,6 +174,7 @@ private fun ColumnScope.OnlineOverviewContent(
     onNavigateToPurifyAds: () -> Unit,
     onNavigateToHistory: () -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
     val profile = uiState.deviceProfile
     val activeCount = uiState.activeSnapshots.size
     val bloatActive = uiState.installedBloatCount
@@ -180,7 +183,7 @@ private fun ColumnScope.OnlineOverviewContent(
     val activeSettingsCount = remember(uiState.systemSettings) { uiState.systemSettings.count { it.isActiveOrModified } }
 
     Surface(shape = CardCorner, color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.48f))) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(12.dp).animateContentSize(spring(stiffness = Spring.StiffnessMedium)), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -202,23 +205,27 @@ private fun ColumnScope.OnlineOverviewContent(
             AnimatedVisibility(uiState.isScanning) {
                 LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp), color = MaterialTheme.colorScheme.primary, trackColor = MaterialTheme.colorScheme.surfaceVariant)
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val spin = if (uiState.isScanning) rememberInfiniteTransition(label = "scan").animateFloat(0f, 360f, infiniteRepeatable(tween(800, easing = LinearEasing)), label = "spin") else null
-                FilledTonalButton(onRefreshScan, enabled = !uiState.isScanning, modifier = Modifier.weight(1f).testTag("overview_rescan_button"), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
-                    Icon(Icons.Rounded.Refresh, null, Modifier.size(16.dp).graphicsLayer { rotationZ = spin?.value ?: 0f })
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (uiState.isScanning) "扫描中" else "扫描", maxLines = 1)
-                }
-                Button(onEnablePowerSaver, enabled = !uiState.isScanning && !uiState.isBusy, colors = ButtonDefaults.buttonColors(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.onSecondary), modifier = Modifier.weight(1.1f).testTag("overview_power_saver_button"), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
-                    TunerIconLabel(Icons.Rounded.BatterySaver, "一键省电", 16.dp)
-                }
-                if (activeCount > 0) {
-                    OutlinedButton(onUndoAll, enabled = !uiState.isBusy, modifier = Modifier.weight(0.95f).testTag("overview_undo_all_button"), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
-                        TunerIconLabel(Icons.Rounded.RestartAlt, "还原($activeCount)", 15.dp)
+            if (activeCount > 0 || uiState.preExistingModifiedCount > 0) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (activeCount > 0) {
+                        OutlinedButton(
+                            onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onUndoAll() },
+                            enabled = !uiState.isBusy,
+                            modifier = Modifier.weight(1f).testTag("overview_undo_all_button"),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            TunerIconLabel(Icons.Rounded.RestartAlt, "一键还原 ($activeCount)", 15.dp)
+                        }
                     }
-                } else if (uiState.preExistingModifiedCount > 0) {
-                    OutlinedButton(onSyncPreExisting, enabled = !uiState.isBusy, modifier = Modifier.weight(0.95f).testTag("overview_sync_preexisting_button"), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
-                        TunerIconLabel(Icons.Rounded.Sync, "接管(${uiState.preExistingModifiedCount})", 15.dp)
+                    if (uiState.preExistingModifiedCount > 0) {
+                        FilledTonalButton(
+                            onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSyncPreExisting() },
+                            enabled = !uiState.isBusy,
+                            modifier = Modifier.weight(1f).testTag("overview_sync_preexisting_button"),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            TunerIconLabel(Icons.Rounded.Sync, "接管已有调校 (${uiState.preExistingModifiedCount})", 15.dp)
+                        }
                     }
                 }
             }
@@ -255,7 +262,7 @@ private fun ColumnScope.OnlineOverviewContent(
         OneUiCatalog.presets.chunked(2).forEach { pair ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 pair.forEach { p ->
-                    CompactPresetTile(p.id, p.titleZh, if (showDetails) p.subtitleZh else null, p.settingIdsAndValues.size + p.targetPackagesToDisable.size, { onApplyPreset(p.id) }, Modifier.weight(1f))
+                    CompactPresetTile(p.id, p.titleZh, if (showDetails) p.subtitleZh else null, p.settingIdsAndValues.size + p.targetPackagesToDisable.size, { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onApplyPreset(p.id) }, Modifier.weight(1f))
                 }
             }
         }
@@ -270,11 +277,12 @@ private fun CompactThermalCard(
     onRefreshThermal: () -> Unit,
     onAction: (ThermalActionTarget) -> Unit
 ) {
-    val accent = when (thermal.severity) {
+    val rawAccent = when (thermal.severity) {
         ThermalSeverity.COOL, ThermalSeverity.NORMAL -> MaterialTheme.colorScheme.secondary
         ThermalSeverity.WARM -> MaterialTheme.colorScheme.tertiary
         ThermalSeverity.HOT, ThermalSeverity.CRITICAL -> MaterialTheme.colorScheme.error
     }
+    val accent by animateColorAsState(rawAccent, tween(200), label = "thermal_accent")
     val sec = MaterialTheme.colorScheme.secondary; val ter = MaterialTheme.colorScheme.tertiary
     val barBrush = remember(sec, ter, accent) { Brush.horizontalGradient(listOf(sec, ter, accent)) }
     fun fmt(t: Float?) = if (t != null) String.format(Locale.US, "%.1f°", t) else "--"
@@ -284,10 +292,11 @@ private fun CompactThermalCard(
         thermal.thermalHeadroom != null -> "余量" to "${((1f - thermal.thermalHeadroom).coerceIn(0f, 1f) * 100).toInt()}%"
         else -> "温控" to thermal.thermalStatusLabelZh.substringBefore(" ")
     }
-    val peakNorm = ((listOfNotNull(thermal.cpuTempC, thermal.motherboardTempC, thermal.batteryTempC).maxOrNull() ?: 30f) - 24f).div(46f).coerceIn(0.08f, 1f)
+    val targetNorm = ((listOfNotNull(thermal.cpuTempC, thermal.motherboardTempC, thermal.batteryTempC).maxOrNull() ?: 30f) - 24f).div(46f).coerceIn(0.08f, 1f)
+    val peakNorm by animateFloatAsState(targetNorm, tween(240), label = "thermal_bar")
 
     Surface(Modifier.fillMaxWidth().testTag("thermal_monitor_card"), shape = CardCorner, color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, accent.copy(alpha = 0.45f))) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp).animateContentSize(spring(stiffness = Spring.StiffnessMedium)), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Rounded.Thermostat, "实时温度", tint = accent, modifier = Modifier.size(18.dp))
@@ -300,7 +309,7 @@ private fun CompactThermalCard(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TunerBadge(thermal.severity.labelZh, accent)
-                    IconButton(onRefreshThermal, Modifier.size(36.dp).testTag("thermal_refresh_button")) {
+                    IconButton(onRefreshThermal, Modifier.size(34.dp).testTag("thermal_refresh_button")) {
                         Icon(Icons.Rounded.Sync, "刷新温度读数", tint = accent, modifier = Modifier.size(16.dp))
                     }
                 }
@@ -341,7 +350,7 @@ private fun CompactThermalCard(
 
 @Composable
 private fun MiniThermalTile(label: String, temp: String, detail: String?, accent: Color, modifier: Modifier = Modifier) {
-    Column(modifier.background(accent.copy(alpha = 0.09f), TileCorner).padding(horizontal = 8.dp, vertical = 6.dp)) {
+    Column(modifier.background(accent.copy(alpha = 0.09f), TileCorner).padding(horizontal = 8.dp, vertical = 5.dp)) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         Text(temp, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
         if (!detail.isNullOrBlank()) Text(detail, style = MaterialTheme.typography.labelSmall, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -358,16 +367,17 @@ private fun ReadOnlyMetricTile(title: String, value: String, accent: Color, modi
 
 @Composable
 private fun CompactPurityGauge(score: Int) {
+    val animScore by animateFloatAsState(score.toFloat(), spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium), label = "purity_gauge")
     val p = MaterialTheme.colorScheme.primary; val s = MaterialTheme.colorScheme.secondary; val tr = MaterialTheme.colorScheme.surfaceVariant
     val sweep = remember(p, s) { Brush.sweepGradient(listOf(p, s)) }
     Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val w = 7.dp.toPx(); val arc = Size(size.width - w, size.height - w); val tl = Offset(w / 2f, w / 2f)
             drawArc(tr, 135f, 270f, false, tl, arc, style = Stroke(w, cap = StrokeCap.Round))
-            drawArc(sweep, 135f, 270f * (score / 100f), false, tl, arc, style = Stroke(w, cap = StrokeCap.Round))
+            drawArc(sweep, 135f, 270f * (animScore / 100f), false, tl, arc, style = Stroke(w, cap = StrokeCap.Round))
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("$score", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+            Text("${animScore.roundToInt()}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
             Text("纯净度", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

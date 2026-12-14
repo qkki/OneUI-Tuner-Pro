@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -11,6 +14,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -32,6 +36,7 @@ fun SystemSettingsScreen(
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val ctx = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val showDetails = uiState.preferences.showDetails
     val filtered = remember(uiState.systemSettings, uiState.selectedSettingSubcategory) {
         uiState.systemSettings.filter { uiState.selectedSettingSubcategory == null || it.definition.subcategory == uiState.selectedSettingSubcategory }
@@ -53,21 +58,26 @@ fun SystemSettingsScreen(
                     FilterChip(uiState.selectedSettingSubcategory == c, { onSelectSubcategory(c) }, { Text(c.labelZh) }, modifier = Modifier.testTag("settings_filter_${c.name.lowercase()}"))
                 }
             }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
-                    .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text("防重置锁固守护", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-                    if (showDetails) {
-                        Text("重返应用时若检测到系统/省电模式重置了已设参数，自动重新应用并锁固。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).animateContentSize(spring(stiffness = Spring.StiffnessMedium)),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("防重置锁固守护", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                        if (showDetails) {
+                            Text("重返应用时若检测到系统/省电模式重置了已设参数，自动重新应用并锁固。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
+                    Spacer(Modifier.width(8.dp))
+                    TunerSwitch(uiState.preferences.autoLockSettings, { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onToggleAutoLock(it) }, Modifier.testTag("auto_lock_settings_switch"))
                 }
-                Spacer(Modifier.width(8.dp))
-                Switch(uiState.preferences.autoLockSettings, onToggleAutoLock, Modifier.testTag("auto_lock_settings_switch"))
             }
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(filtered, key = { it.definition.id }, contentType = { "setting" }) { st ->
@@ -78,7 +88,7 @@ fun SystemSettingsScreen(
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item(key = "sm_hdr", contentType = "header") {
                     Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f), border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(Modifier.padding(12.dp).animateContentSize(spring(stiffness = Spring.StiffnessMedium)), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("三星智能管理器独立分控", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
                                 FilledTonalButton({ openSamsungSmartManager(ctx) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), modifier = Modifier.testTag("open_smart_manager_button")) {
@@ -102,14 +112,15 @@ fun SystemSettingsScreen(
 @Composable
 private fun SmartManagerCard(f: SmartManagerFeatureState, showDetails: Boolean, onToggle: (Boolean) -> Unit, onUndo: () -> Unit) {
     val d = f.definition; val hasSnap = f.appliedSnapshotId != null; val isMod = hasSnap || f.isModifiedOutsideDb
-    TunerCard(highlighted = isMod) {
+    val haptic = LocalHapticFeedback.current
+    TunerCard(highlighted = isMod, modifier = Modifier.animateContentSize(spring(stiffness = Spring.StiffnessMedium))) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Column(Modifier.weight(1f)) {
                 Text(d.titleZh, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(f.rawValueLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
             }
             Spacer(Modifier.width(10.dp))
-            Switch(f.isCurrentlyEnabled, onToggle, Modifier.testTag("sm_switch_${d.id}"))
+            TunerSwitch(f.isCurrentlyEnabled, { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onToggle(it) }, Modifier.testTag("sm_switch_${d.id}"), enabled = f.isInstalledOrSupported || hasSnap)
         }
         if (showDetails) {
             Spacer(Modifier.height(6.dp))
@@ -122,8 +133,8 @@ private fun SmartManagerCard(f: SmartManagerFeatureState, showDetails: Boolean, 
         }
         if (isMod) {
             Spacer(Modifier.height(8.dp))
-            OutlinedButton({ if (hasSnap) onUndo() else onToggle(d.defaultEnabled) }, Modifier.fillMaxWidth().testTag("undo_sm_${d.id}")) {
-                TunerIconLabel(Icons.AutoMirrored.Rounded.Undo, if (hasSnap) "还原修改前状态" else "恢复系统默认")
+            OutlinedButton({ haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); if (hasSnap) onUndo() else onToggle(d.defaultEnabled) }, Modifier.fillMaxWidth().testTag("undo_sm_${d.id}")) {
+                TunerIconLabel(Icons.AutoMirrored.Rounded.Undo, "还原系统初始状态")
             }
         }
     }
@@ -133,14 +144,18 @@ private fun SmartManagerCard(f: SmartManagerFeatureState, showDetails: Boolean, 
 @Composable
 private fun SystemSettingCard(s: LiveSystemSettingState, showDetails: Boolean, onOpt: (String) -> Unit, onUndo: () -> Unit, onDef: () -> Unit) {
     val d = s.definition; val pre = s.isDifferentFromDefault && !s.isModifiedByUser
-    TunerCard(highlighted = s.isActiveOrModified) {
+    val haptic = LocalHapticFeedback.current
+    val defLabel = remember(d.id, d.defaultFallbackValue) {
+        d.options.firstOrNull { it.value == d.defaultFallbackValue }?.labelZh ?: d.defaultFallbackValue.ifBlank { "初始默认" }
+    }
+    TunerCard(highlighted = s.isActiveOrModified, modifier = Modifier.animateContentSize(spring(stiffness = Spring.StiffnessMedium))) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Text(d.titleZh, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.width(8.dp))
             TunerBadge(
                 when {
                     pre -> "本机已生效"
-                    d.supportsDirectSystemWrite -> "系统直写"
+                    d.supportsDirectSystemWrite -> "免调试直写"
                     else -> "Shizuku"
                 },
                 if (pre || d.supportsDirectSystemWrite) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
@@ -155,18 +170,18 @@ private fun SystemSettingCard(s: LiveSystemSettingState, showDetails: Boolean, o
         Spacer(Modifier.height(6.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             d.options.forEach { o ->
-                FilterChip(s.currentValue == o.value, { onOpt(o.value) }, { Text(o.labelZh) }, modifier = Modifier.testTag("setting_${d.id}_${o.value}"))
+                FilterChip(s.currentValue == o.value, { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onOpt(o.value) }, { Text(o.labelZh) }, modifier = Modifier.testTag("setting_${d.id}_${o.value}"))
             }
         }
         if (s.isModifiedByUser && s.appliedSnapshotId != null) {
             Spacer(Modifier.height(6.dp))
-            OutlinedButton(onUndo, Modifier.fillMaxWidth().testTag("undo_setting_${d.id}")) {
-                TunerIconLabel(Icons.AutoMirrored.Rounded.Undo, "撤销并恢复原值")
+            OutlinedButton({ haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onUndo() }, Modifier.fillMaxWidth().testTag("undo_setting_${d.id}")) {
+                TunerIconLabel(Icons.AutoMirrored.Rounded.Undo, "还原系统初始 ($defLabel)")
             }
         } else if (s.isDifferentFromDefault) {
             Spacer(Modifier.height(6.dp))
-            OutlinedButton(onDef, Modifier.fillMaxWidth().testTag("restore_default_setting_${d.id}")) {
-                TunerIconLabel(Icons.AutoMirrored.Rounded.Undo, "恢复默认 (${d.defaultFallbackValue.ifBlank { "默认" }})")
+            OutlinedButton({ haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onDef() }, Modifier.fillMaxWidth().testTag("restore_default_setting_${d.id}")) {
+                TunerIconLabel(Icons.AutoMirrored.Rounded.Undo, "还原系统初始 ($defLabel)")
             }
         }
     }

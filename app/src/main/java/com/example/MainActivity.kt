@@ -4,6 +4,8 @@ import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.*
 import androidx.activity.compose.setContent
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -155,7 +157,6 @@ private fun StarShieldAppShell(vm: TunerViewModel, st: TunerUiState) {
                                 uiState = st,
                                 thermal = th,
                                 onRefreshThermal = vm::refreshThermalOnly,
-                                onRefreshScan = { vm.refreshAll(true) },
                                 onOpenShizukuGuide = vm::openEnvironmentGuide,
                                 onEnablePowerSaver = vm::enableDeepPowerSaving,
                                 onUndoAll = vm::undoAllApplied,
@@ -167,13 +168,19 @@ private fun StarShieldAppShell(vm: TunerViewModel, st: TunerUiState) {
                                 onNavigateToHistory = {}
                             )
                         } else {
-                            NavHost(nav, startDestination = OverviewRoute) {
+                            NavHost(
+                                navController = nav,
+                                startDestination = OverviewRoute,
+                                enterTransition = { fadeIn(tween(140)) + slideInVertically(tween(160)) { it / 32 } },
+                                exitTransition = { fadeOut(tween(100)) },
+                                popEnterTransition = { fadeIn(tween(140)) },
+                                popExitTransition = { fadeOut(tween(100)) }
+                            ) {
                                 composable<OverviewRoute> {
                                     OverviewScreen(
                                         uiState = st,
                                         thermal = th,
                                         onRefreshThermal = vm::refreshThermalOnly,
-                                        onRefreshScan = { vm.refreshAll(true) },
                                         onOpenShizukuGuide = vm::openEnvironmentGuide,
                                         onEnablePowerSaver = vm::enableDeepPowerSaving,
                                         onUndoAll = vm::undoAllApplied,

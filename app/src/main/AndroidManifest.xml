@@ -69,27 +69,28 @@
         <package android:name="com.samsung.android.scloud" />
         <package android:name="com.samsung.android.mdx" />
         <package android:name="com.samsung.android.lool" />
+        <package android:name="com.samsung.android.sm" />
         <package android:name="com.samsung.android.sm_cn" />
-        <package android:name="com.samsung.android.sm.devicesecurity" />
-        <package android:name="com.samsung.android.sm.policy" />
         <package android:name="com.samsung.android.sm.cn" />
+        <package android:name="com.samsung.android.sm.devicesecurity" />
+        <package android:name="com.samsung.android.sm.devicesecurity.tcm" />
+        <package android:name="com.samsung.android.sm.devicesecurity.cn" />
+        <package android:name="com.samsung.android.sm.policy" />
+        <package android:name="com.samsung.android.sm.policymanager" />
+        <package android:name="com.samsung.android.scpm" />
+        <package android:name="com.samsung.android.sm.cleaner" />
+        <package android:name="com.samsung.android.cleanengine" />
         <intent>
             <action android:name="com.samsung.android.sm.ACTION_DASHBOARD" />
         </intent>
         <intent>
             <action android:name="com.samsung.android.sm.ACTION_OPEN_SMART_MANAGER" />
         </intent>
-        <package android:name="com.chinamobile.mcloud" />
         <package android:name="com.cmcc.mid.softsim" />
-        <package android:name="com.cmcc.ccs" />
-        <package android:name="com.chinamobile.cmcc" />
-        <package android:name="com.chinaunicom.wo" />
-        <package android:name="com.sinovatech.unicom.ui" />
-        <package android:name="com.chinatelecom.bestpayclient" />
-        <package android:name="com.ct.client" />
         <package android:name="com.chinatelecom.esim" />
 
-        <!-- Carrier Anti-Fraud & SystemHelper Plugins -->
+        <!-- Carrier Anti-Fraud & Headless SystemHelper Plugins -->
+        <package android:name="com.mobiletools.systemhelper" />
         <package android:name="com.android.systemhelper" />
         <package android:name="com.samsung.android.systemhelper" />
         <package android:name="com.sec.android.systemhelper" />

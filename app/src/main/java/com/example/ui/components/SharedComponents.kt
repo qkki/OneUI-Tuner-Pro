@@ -4,7 +4,8 @@ import android.content.*
 import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
@@ -30,6 +31,7 @@ fun openAppDetailsSettings(context: Context, pkg: String) = runCatching { contex
 fun openWriteSettingsPermission(context: Context) = runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.fromParts("package", context.packageName, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 fun openDeveloperOptions(context: Context) { runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } } }
 fun openShizukuApp(context: Context) { val i = ShizukuBridge.SHIZUKU_PACKAGES.firstNotNullOfOrNull { context.packageManager.getLaunchIntentForPackage(it) }?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); if (i != null) runCatching { context.startActivity(i) }.onFailure { Toast.makeText(context, "无法启动 Shizuku 应用", Toast.LENGTH_SHORT).show() } else Toast.makeText(context, "本机未检测到 Shizuku，请先安装后再打开", Toast.LENGTH_SHORT).show() }
+
 fun openSamsungSmartManager(context: Context) {
     val pm = context.packageManager
     val list = buildList {
@@ -41,9 +43,44 @@ fun openSamsungSmartManager(context: Context) {
     Toast.makeText(context, "系统未暴露智能管理器直达入口（或主包已停用），已为您跳转系统设置", Toast.LENGTH_LONG).show(); runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 }
 
+@Composable
+fun TunerSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        enabled = enabled,
+        colors = SwitchDefaults.colors(
+            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+            checkedTrackColor = MaterialTheme.colorScheme.primary,
+            checkedBorderColor = MaterialTheme.colorScheme.primary,
+            uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            uncheckedTrackColor = MaterialTheme.colorScheme.background,
+            uncheckedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+            disabledUncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.36f),
+            disabledUncheckedTrackColor = MaterialTheme.colorScheme.background.copy(alpha = 0.55f),
+            disabledUncheckedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+        ),
+        modifier = modifier
+    )
+}
+
 @Composable fun TunerIconLabel(icon: ImageVector, text: String, iconSize: Dp = 16.dp) { Icon(icon, null, Modifier.size(iconSize)); Spacer(Modifier.width(4.dp)); Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 @Composable fun TunerBadge(text: String, accent: Color, modifier: Modifier = Modifier) = Box(modifier.background(accent.copy(alpha = 0.14f), BadgeShape).padding(horizontal = 7.dp, vertical = 3.dp)) { Text(text, style = MaterialTheme.typography.labelSmall, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-@Composable fun TunerCard(highlighted: Boolean = false, accentOverride: Color? = null, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) = Surface(modifier.fillMaxWidth(), shape = CardShape, color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, accentOverride ?: if (highlighted) MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))) { Column(Modifier.padding(12.dp), content = content) }
+
+@Composable
+fun TunerCard(highlighted: Boolean = false, accentOverride: Color? = null, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val targetBorder = accentOverride ?: if (highlighted) MaterialTheme.colorScheme.secondary.copy(alpha = 0.62f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+    val borderColor by animateColorAsState(targetBorder, tween(160), label = "card_border")
+    Surface(modifier.fillMaxWidth(), shape = CardShape, color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, borderColor)) {
+        Column(Modifier.padding(12.dp), content = content)
+    }
+}
+
 @Composable fun TunerSegmentedTabs(items: List<Triple<ImageVector, String, String>>, selected: Int, onSelect: (Int) -> Unit) = SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) { items.forEachIndexed { i, (ic, lb, tag) -> SegmentedButton(selected == i, { onSelect(i) }, SegmentedButtonDefaults.itemShape(i, items.size), icon = { Icon(ic, null, Modifier.size(15.dp)) }, modifier = Modifier.testTag(tag)) { Text(lb, maxLines = 1, overflow = TextOverflow.Ellipsis) } } }
 @Composable fun TunerSearchField(value: String, onValueChange: (String) -> Unit, placeholder: String, tag: String, modifier: Modifier = Modifier) = OutlinedTextField(value, onValueChange, placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) }, leadingIcon = { Icon(Icons.Rounded.Search, "搜索") }, singleLine = true, shape = FieldShape, modifier = modifier.fillMaxWidth().padding(horizontal = 14.dp).testTag(tag))
 @Composable fun PreExistingSyncBanner(count: Int, title: String, subtitle: String, btnLabel: String, tag: String, onSync: () -> Unit, showDetails: Boolean = false, modifier: Modifier = Modifier) { if (count > 0) Surface(modifier.fillMaxWidth(), shape = CardShape, color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.62f), border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f))) { Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Column(Modifier.weight(1f)) { Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface); if (showDetails) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }; Spacer(Modifier.width(8.dp)); FilledTonalButton(onSync, Modifier.testTag(tag)) { TunerIconLabel(Icons.Rounded.Sync, btnLabel) } } } }
@@ -87,7 +124,12 @@ private fun ThemeModePreference.iconAndShort() = when (this) { ThemeModePreferen
 
 @Composable fun OutcomeBannerCard(outcome: OperationActionOutcome?, showDetails: Boolean, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
-    AnimatedVisibility(visible = outcome != null, modifier = modifier) {
+    AnimatedVisibility(
+        visible = outcome != null,
+        enter = fadeIn(tween(150)) + expandVertically(tween(180)),
+        exit = fadeOut(tween(110)) + shrinkVertically(tween(140)),
+        modifier = modifier
+    ) {
         outcome?.let { item ->
             val accent = if (item.success) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error
             Surface(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), shape = BannerShape, color = if (item.success) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer, border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))) {
