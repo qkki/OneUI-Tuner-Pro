@@ -5,7 +5,7 @@ import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.animation.*
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
@@ -15,12 +15,19 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.engine.OperationActionOutcome
+import com.example.data.engine.RestoreProgressState
 import com.example.data.local.ThemeModePreference
 import com.example.shizuku.ShizukuBridge
 
@@ -152,4 +159,222 @@ private fun ThemeModePreference.iconAndShort() = when (this) { ThemeModePreferen
 @Composable fun UndoScriptExportDialog(scriptText: String?, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     if (scriptText != null) AlertDialog(onDismiss, { Button({ copyTextToClipboard(ctx, "可逆还原脚本", scriptText) }) { Text("复制完整脚本") } }, dismissButton = { TextButton(onDismiss) { Text("关闭") } }, title = { Text("ADB / Shell 可逆还原脚本") }, text = { Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) { Text(scriptText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.verticalScroll(rememberScrollState()).padding(12.dp)) } })
+}
+
+@Composable
+fun RestoreProgressDialog(
+    progress: RestoreProgressState?,
+    onCancel: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    if (progress == null) return
+    val p = progress
+    val rawFraction = if (p.total > 0) p.completed.toFloat() / p.total.toFloat() else 0f
+    val animFraction by animateFloatAsState(
+        targetValue = rawFraction.coerceIn(0f, 1f),
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "restore_fraction"
+    )
+    val infTransition = rememberInfiniteTransition(label = "restore_spin")
+    val spinAngle by infTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing)),
+        label = "restore_arc_angle"
+    )
+    var stopping by remember(p.isRunning) { mutableStateOf(false) }
+
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.secondary
+    val error = MaterialTheme.colorScheme.error
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val statusAccent = when {
+        p.isRunning -> primary
+        p.failed > 0 || p.cancelled -> MaterialTheme.colorScheme.tertiary
+        p.succeeded > 0 -> secondary
+        else -> error
+    }
+    val pct = (animFraction * 100f).toInt().coerceIn(0, 100)
+
+    Dialog(
+        onDismissRequest = { if (!p.isRunning) onDismiss() },
+        properties = DialogProperties(dismissOnBackPress = !p.isRunning, dismissOnClickOutside = !p.isRunning)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, statusAccent.copy(alpha = 0.35f)),
+            tonalElevation = 6.dp,
+            modifier = Modifier.fillMaxWidth().testTag("restore_progress_dialog")
+        ) {
+            Column(
+                Modifier.padding(22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(Modifier.size(92.dp), contentAlignment = Alignment.Center) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        val strokePx = 7.dp.toPx()
+                        val pad = strokePx / 2f
+                        val arcSize = Size(size.width - strokePx, size.height - strokePx)
+                        val tl = Offset(pad, pad)
+                        drawArc(
+                            color = trackColor,
+                            startAngle = 0f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            topLeft = tl,
+                            size = arcSize,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                        )
+                        if (p.isRunning) {
+                            drawArc(
+                                color = statusAccent.copy(alpha = 0.25f),
+                                startAngle = spinAngle,
+                                sweepAngle = 80f,
+                                useCenter = false,
+                                topLeft = tl,
+                                size = arcSize,
+                                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                            )
+                        }
+                        if (animFraction > 0.001f || !p.isRunning) {
+                            drawArc(
+                                color = statusAccent,
+                                startAngle = -90f,
+                                sweepAngle = (if (p.finished && p.failed == 0 && !p.cancelled) 360f else 360f * animFraction).coerceAtLeast(if (p.isRunning) 8f else 0f),
+                                useCenter = false,
+                                topLeft = tl,
+                                size = arcSize,
+                                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                            )
+                        }
+                    }
+                    AnimatedContent(
+                        targetState = p.isRunning,
+                        transitionSpec = {
+                            (fadeIn(tween(180)) + scaleIn(spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium)))
+                                .togetherWith(fadeOut(tween(120)) + scaleOut(tween(120)))
+                        },
+                        label = "ring_center"
+                    ) { running ->
+                        if (running) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    "$pct%",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    "${p.completed}/${p.total}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        } else {
+                            val icon = when {
+                                p.succeeded == 0 && p.failed > 0 -> Icons.Rounded.ErrorOutline
+                                p.failed > 0 || p.cancelled -> Icons.Rounded.WarningAmber
+                                else -> Icons.Rounded.CheckCircle
+                            }
+                            Icon(icon, "还原结果", tint = statusAccent, modifier = Modifier.size(40.dp))
+                        }
+                    }
+                }
+
+                Text(
+                    text = when {
+                        stopping && p.isRunning -> "正在安全停止..."
+                        p.isRunning -> "正在逐项还原系统状态"
+                        p.cancelled -> "已停止剩余还原"
+                        p.failed > 0 && p.succeeded > 0 -> "还原完成（部分跳过）"
+                        p.succeeded == 0 -> "还原未成功"
+                        else -> "已全部还原至初始状态"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center
+                )
+
+                AnimatedContent(
+                    targetState = if (p.isRunning) "${p.currentCategory}|${p.currentTitle}" else "summary|${p.summaryMessage}",
+                    transitionSpec = {
+                        (fadeIn(tween(140)) + slideInVertically(tween(160)) { it / 3 })
+                            .togetherWith(fadeOut(tween(90)))
+                    },
+                    label = "restore_ticker"
+                ) { payload ->
+                    val parts = payload.split("|", limit = 2)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                        if (p.isRunning && parts[0].isNotBlank()) {
+                            TunerBadge(parts[0], primary)
+                            Spacer(Modifier.height(4.dp))
+                        }
+                        Text(
+                            text = parts.getOrElse(1) { "" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+
+                LinearProgressIndicator(
+                    progress = { animFraction },
+                    color = statusAccent,
+                    trackColor = trackColor,
+                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape)
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TunerBadge("成功 ${p.succeeded}", secondary)
+                    if (p.failed > 0) TunerBadge("失败 ${p.failed}", error)
+                    if (p.isRunning && p.total > p.completed) {
+                        TunerBadge("剩余 ${p.total - p.completed}", MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+
+                if (!p.isRunning && p.failedTitles.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 120.dp)
+                    ) {
+                        Column(Modifier.verticalScroll(rememberScrollState()).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            p.failedTitles.forEach { title ->
+                                Text(
+                                    "• $title",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = error,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (p.isRunning) {
+                    OutlinedButton(
+                        onClick = { stopping = true; onCancel() },
+                        enabled = !stopping,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("restore_cancel_button")
+                    ) {
+                        Text(if (stopping) "等待当前项完成..." else "停止剩余")
+                    }
+                } else {
+                    Button(
+                        onClick = onDismiss,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("restore_done_button")
+                    ) {
+                        Text("完成")
+                    }
+                }
+            }
+        }
+    }
 }

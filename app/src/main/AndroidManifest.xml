@@ -22,7 +22,7 @@
         <package android:name="rikka.sui" />
         <package android:name="moe.shizuku.manager" />
 
-        <!-- Chinese One UI 8.5+ Pre-installed Apps & Advertising/Push Components -->
+        <!-- Chinese One UI Pre-installed Apps & Advertising/Push Components -->
         <package android:name="com.samsung.android.app.tips" />
         <package android:name="com.samsung.android.game.gamehome" />
         <package android:name="com.samsung.android.bixby.agent" />

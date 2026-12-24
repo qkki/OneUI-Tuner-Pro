@@ -643,4 +643,98 @@ class ExampleRobolectricTest {
         assertEquals(first.settings.size, second.settings.size)
         assertEquals(first.smartManager.size, second.smartManager.size)
     }
+
+    @Test
+    fun `undoAllApplied emits progress isolates single failure and splits huge shake ad commands`() = runTest {
+        val executedCommands = mutableListOf<String>()
+        var failBroken = false
+        shizukuBridge.setTestExecutorForUnitTest { cmd ->
+            executedCommands.add(cmd)
+            if (failBroken && cmd.contains("com.example.broken")) {
+                ShellExecutionResult(-1, "", "Unknown package: com.example.broken")
+            } else {
+                ShellExecutionResult(0, "", "")
+            }
+        }
+
+        // Insert 2 normal packages (1 failing on undo) + 1 massive shake-ad snapshot
+        assertTrue(repository.stopAndDisableComponent("com.example.ok1", "正常组件1", OperationCategory.BLOATWARE_AD).success)
+        assertTrue(repository.stopAndDisableComponent("com.example.broken", "已卸载组件", OperationCategory.BLOATWARE_AD).success)
+        val bigShakeApp = DetectedShakeAdAppState(
+            packageName = "com.example.megashake",
+            appName = "大体积摇一摇应用",
+            riskTier = ShakeAdRiskTier.HIGH,
+            detectedSdks = listOf("穿山甲广告 SDK"),
+            detectedSensorPermissions = listOf("HIGH_SAMPLING_RATE_SENSORS"),
+            matchedAdComponents = (1..60).map { c -> "com.bytedance.sdk.openadsdk.stub.activity.AdActivity_$c" },
+            isDisabledByTuner = false
+        )
+        assertTrue(repository.disableShakeAdBehavior(bigShakeApp).success)
+        executedCommands.clear()
+        failBroken = true
+
+        val progressEvents = mutableListOf<com.example.data.engine.RestoreProgressState>()
+        val outcome = repository.undoAllApplied(onProgress = { progressEvents.add(it) })
+
+        assertTrue(outcome.success)
+        assertTrue(outcome.messageZh.contains("2/3"))
+        assertTrue(progressEvents.isNotEmpty())
+        assertTrue(progressEvents.first().isRunning)
+        assertEquals(3, progressEvents.first().total)
+        val terminal = progressEvents.last()
+        assertTrue(terminal.finished)
+        assertFalse(terminal.isRunning)
+        assertEquals(2, terminal.succeeded)
+        assertEquals(1, terminal.failed)
+        assertEquals(listOf("停用组件 · 已卸载组件"), terminal.failedTitles)
+
+        // Ensure compound shake-ad undo command was split into multiple smaller calls
+        assertTrue("Expected shake-ad undo to be split into > 1 segments", executedCommands.count { it.contains("com.example.megashake") } > 1)
+        assertEquals(1, repository.activeSnapshots.first().size)
+        assertEquals("com.example.broken", repository.activeSnapshots.first().first().targetIdentifier)
+    }
+
+    @Test
+    fun `undoAllApplied supports clean cancellation between items`() = runTest {
+        enableAuthorizedShizukuForTest()
+        assertTrue(repository.stopAndDisableComponent("com.example.a", "A", OperationCategory.BLOATWARE_AD).success)
+        assertTrue(repository.stopAndDisableComponent("com.example.b", "B", OperationCategory.BLOATWARE_AD).success)
+        assertTrue(repository.stopAndDisableComponent("com.example.c", "C", OperationCategory.BLOATWARE_AD).success)
+
+        var seenCompleted = 0
+        val events = mutableListOf<com.example.data.engine.RestoreProgressState>()
+        val outcome = repository.undoAllApplied(
+            onProgress = { p ->
+                events.add(p)
+                if (p.isRunning && p.completed > seenCompleted) seenCompleted = p.completed
+            },
+            isCancelled = { seenCompleted >= 1 }
+        )
+
+        assertTrue(outcome.success)
+        assertTrue(events.last().cancelled)
+        assertTrue(events.last().finished)
+        assertEquals(1, events.last().succeeded)
+        assertEquals(2, repository.activeSnapshots.first().size)
+    }
+
+    @Test
+    fun `catalog removes outdated 8_5 labels and splitBatchChunks isolates oversized commands`() {
+        assertTrue(OneUiCatalog.presets.none { it.titleZh.contains("8.5") || it.subtitleZh.contains("8.5") })
+        assertTrue(OneUiCatalog.systemSettings.none { it.titleZh.contains("8.5") || it.descriptionZh.contains("8.5") })
+        assertTrue(OneUiCatalog.smartManagerFeatures.none { it.titleZh.contains("8.5") || it.subtitleZh.contains("8.5") })
+
+        val commands = List(10) { "echo short_$it" } + listOf("x".repeat(1200)) + listOf("echo tail")
+        val chunks = ShizukuBridge.splitBatchChunks(commands, maxItemsPerChunk = 6, maxCharsPerChunk = 1800)
+        assertTrue(chunks.all { it.size <= 6 })
+        // Oversized command at index 10 must be isolated alone in its own chunk
+        val bigChunk = chunks.first { 10 in it }
+        assertEquals(listOf(10), bigChunk)
+        assertEquals((0..11).toList(), chunks.flatten())
+
+        val compound = "cmd appops set pkg A default; for c in 'pkg/Comp1' 'pkg/Comp2'; do echo \$c; done; " + "y".repeat(950)
+        val segs = TunerRepository.splitUndoSegments(compound)
+        assertEquals(3, segs.size)
+        assertEquals("cmd appops set pkg A default", segs[0])
+    }
 }

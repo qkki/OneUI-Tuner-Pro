@@ -38,7 +38,7 @@ private val SETUP_STEPS = listOf(
         Column(Modifier.fillMaxSize().widthIn(max = 600.dp).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Shield, "三星净化徽标", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp)) }
-                Spacer(Modifier.width(12.dp)); Column { Text("三星净化", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground); Text("One UI 8.5+ 免 Root 可逆净化台", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Spacer(Modifier.width(12.dp)); Column { Text("三星净化", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground); Text("One UI 免 Root 可逆净化台", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             TunerCard(accentOverride = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)) {
                 val permReq = shizukuStatus == ShizukuStatus.PERMISSION_REQUIRED
@@ -56,6 +56,15 @@ private val SETUP_STEPS = listOf(
                 Text("配置步骤指引", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                 SETUP_STEPS.forEach { (step, td) -> Spacer(Modifier.height(10.dp)); Row(verticalAlignment = Alignment.Top) { Box(Modifier.size(24.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) { Text(step, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold) }; Spacer(Modifier.width(10.dp)); Column(Modifier.weight(1f)) { Text(td.first, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface); Text(td.second, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } } }
                 if (shizukuStatus == ShizukuStatus.SERVICE_NOT_RUNNING) { Spacer(Modifier.height(12.dp)); OutlinedButton({ openDeveloperOptions(ctx) }, Modifier.fillMaxWidth()) { Text("快捷跳转系统「开发者选项」") } }
+            }
+            TunerCard {
+                Text("连接稳定性建议 (One UI 9.0)", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "• 建议使用 GitHub 最新版 Shizuku (v13.6.0+) 或 Sui\n• 将 Shizuku 电池设为「不受限制」，加入「从不休眠的应用」并锁定后台\n• 开发者选项开启「停用 ADB 授权超时」，避免久置后通道失效",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             if (!canWriteSettings) TunerCard { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Column(Modifier.weight(1f)) { Text("可选：允许修改系统设置", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface); Text("用于调节熄屏超时、系统营销开关等本地系统项。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }; Spacer(Modifier.width(8.dp)); OutlinedButton({ openWriteSettingsPermission(ctx) }) { Text("去开启") } } }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { TextButton(onContinueOffline, Modifier.testTag("setup_offline_preview_button")) { Text("暂不配置，仅离线查看或生成还原脚本") } }

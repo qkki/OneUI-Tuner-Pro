@@ -115,6 +115,7 @@ private fun StarShieldAppShell(vm: TunerViewModel, st: TunerUiState) {
     }
     val active = st.activeSnapshots.size
     val th by vm.thermalState.collectAsStateWithLifecycle()
+    val restoreProg by vm.restoreProgress.collectAsStateWithLifecycle()
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val useRail = online && maxWidth >= 600.dp
@@ -144,7 +145,7 @@ private fun StarShieldAppShell(vm: TunerViewModel, st: TunerUiState) {
                 Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
                     TunerTopBarHeader(
                         title = "三星净化",
-                        subtitle = if (online) "One UI 8.5+ 免 Root 可逆净化台" else "离线只读 · 仅展示可读设备概览",
+                        subtitle = if (online) "One UI 免 Root 可逆净化台" else "离线只读 · 仅展示可读设备概览",
                         showDetails = showDetails,
                         onToggleShowDetails = vm::setShowDetails,
                         themeMode = st.preferences.themeMode,
@@ -231,4 +232,5 @@ private fun StarShieldAppShell(vm: TunerViewModel, st: TunerUiState) {
         }
     }
     if (online) UndoScriptExportDialog(st.exportedScriptText, vm::dismissExportedScript)
+    RestoreProgressDialog(restoreProg, vm::cancelRestoreAll, vm::dismissRestoreProgress)
 }

@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.*
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class BackgroundAppFilter(val labelZh: String) { ALL("全部"), RUNNING("运行中"), UNOPTIMIZED("未优化"), THIRD_PARTY("第三方"), RESTRICTED("已管控") }
 enum class LaunchGateState { CHECKING, READY, SETUP_REQUIRED }
@@ -33,6 +34,8 @@ class TunerViewModel(application: Application) : AndroidViewModel(application) {
     private val shizukuBridge = repository.shizukuBridge; private val prefsRepository = TunerPreferencesRepository(application)
     private val _uiState = MutableStateFlow(TunerUiState(deviceProfile = repository.inspector.readDeviceProfile(), canWriteSecureSettings = repository.inspector.canWriteSecureSettings())); val uiState: StateFlow<TunerUiState> = _uiState.asStateFlow()
     private val _thermalState = MutableStateFlow(ThermalDiagnosticSnapshot()); val thermalState: StateFlow<ThermalDiagnosticSnapshot> = _thermalState.asStateFlow()
+    private val _restoreProgress = MutableStateFlow<RestoreProgressState?>(null); val restoreProgress: StateFlow<RestoreProgressState?> = _restoreProgress.asStateFlow()
+    private val cancelRestoreFlag = AtomicBoolean(false)
     private val inspectMutex = Mutex(); private var lastShizukuScanned = false; private var hasCompletedAnyScan = false
 
     init {
@@ -161,7 +164,17 @@ class TunerViewModel(application: Application) : AndroidViewModel(application) {
     fun enableDeepPowerSaving() = runAct { repository.enableDeepPowerSaving(_uiState.value.managedApps) }
     fun undoSnapshot(id: Long) = runAct(true) { repository.undoSnapshot(id) }
     fun redoSnapshot(id: Long) = runAct(true) { repository.redoSnapshot(id) }
-    fun undoAllApplied() = runAct(true) { repository.undoAllApplied() }
+    fun undoAllApplied() = runAct(true) {
+        cancelRestoreFlag.set(false)
+        repository.undoAllApplied(
+            onProgress = { _restoreProgress.value = it },
+            isCancelled = { cancelRestoreFlag.get() }
+        )
+    }
+    fun cancelRestoreAll() { cancelRestoreFlag.set(true) }
+    fun dismissRestoreProgress() {
+        if (_restoreProgress.value?.isRunning != true) _restoreProgress.value = null
+    }
     fun syncPreExistingChangesToLedger() = runAct { val s = _uiState.value; repository.syncPreExistingChangesToLedger(s.systemSettings, s.smartManagerFeatures, s.bloatwareItems, s.telemetryItems, s.shakeAdApps, s.managedApps) }
     fun batchRestrictThirdPartyClipboard() = runAct { repository.batchRestrictThirdPartyClipboard(_uiState.value.managedApps) }
     fun batchDisableHighRiskShakeAds() = runAct { repository.batchDisableHighRiskShakeAds(_uiState.value.shakeAdApps) }

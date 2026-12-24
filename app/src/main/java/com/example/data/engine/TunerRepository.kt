@@ -2,6 +2,7 @@ package com.example.data.engine
 
 import android.content.Context
 import android.provider.Settings
+import androidx.compose.runtime.Immutable
 import com.example.data.local.*
 import com.example.data.registry.*
 import com.example.shizuku.*
@@ -9,6 +10,21 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 data class OperationActionOutcome(val success: Boolean, val messageZh: String, val executionMode: ExecutionMode, val adbCommandPreview: String? = null)
+
+@Immutable
+data class RestoreProgressState(
+    val isRunning: Boolean = false,
+    val total: Int = 0,
+    val completed: Int = 0,
+    val succeeded: Int = 0,
+    val failed: Int = 0,
+    val currentTitle: String = "",
+    val currentCategory: String = "",
+    val finished: Boolean = false,
+    val cancelled: Boolean = false,
+    val summaryMessage: String = "",
+    val failedTitles: List<String> = emptyList()
+)
 
 class TunerRepository(private val context: Context, private val dao: OperationSnapshotDao, val shizukuBridge: ShizukuBridge, val inspector: DeviceInspector) {
     val allSnapshots = dao.observeAll(); val activeSnapshots = dao.observeApplied()
@@ -194,32 +210,235 @@ class TunerRepository(private val context: Context, private val dao: OperationSn
     suspend fun stopAndDisableComponent(packageName: String, titleZh: String, category: OperationCategory) = reversibleToggle("pkg:$packageName", category, "停用组件 · $titleZh", packageName, true, "enabled", "disabled-user", pkgOff(packageName), "pm enable $packageName", "已终止并冻结「$titleZh」", "组件冻结失败", "", "") { inspector.patchProbePackageDisabled(packageName, it) }
     suspend fun restorePackageComponent(pkg: String, titleZh: String) = withContext(Dispatchers.IO) { dao.getActiveByKey("pkg:$pkg")?.let { return@withContext undoSnapshot(it.id) }; exec("pm enable $pkg", "已恢复「$titleZh」初始启用状态", "恢复组件失败").also { if (it.success) inspector.patchProbePackageDisabled(pkg, false) } }
 
+    private suspend fun executeUndoSegments(
+        cmd: String,
+        isCancelled: (() -> Boolean)? = null
+    ): ShellExecutionResult {
+        val segments = splitUndoSegments(cmd)
+        if (segments.size <= 1) return shizukuBridge.executeShell(cmd)
+        var anyOk = false
+        var lastFatal: ShellExecutionResult? = null
+        var firstErr: String? = null
+        for (seg in segments) {
+            if (isCancelled?.invoke() == true) break
+            val r = shizukuBridge.executeShell(seg)
+            if (r.isSuccess) {
+                anyOk = true
+            } else {
+                val msg = r.stderr.ifBlank { r.stdout }
+                if (firstErr == null && msg.isNotBlank()) firstErr = msg
+                if (msg.contains("超时") || msg.contains("断开") || msg.contains("连接") || msg.contains("过长")) {
+                    lastFatal = r
+                    break
+                }
+            }
+        }
+        return when {
+            lastFatal != null && !anyOk -> lastFatal
+            anyOk -> ShellExecutionResult(0, "", "")
+            else -> ShellExecutionResult(-1, "", firstErr ?: "分段还原失败")
+        }
+    }
+
     suspend fun undoSnapshot(id: Long): OperationActionOutcome = withContext(Dispatchers.IO) {
         val e = dao.getById(id) ?: return@withContext OperationActionOutcome(false, "未找到对应的可逆操作记录", ExecutionMode.GUIDED_STAGE)
         val directUndo = directForSnapshot(e, e.previousValue)
-        if (!shizukuReady() && directUndo == null) return@withContext OperationActionOutcome(false, "未连接或未授权 Shizuku，无法执行撤销操作", ExecutionMode.GUIDED_STAGE, e.undoCommand)
+        val ready = shizukuReady()
+        if (!ready && directUndo == null) return@withContext OperationActionOutcome(false, "未连接或未授权 Shizuku，无法执行撤销操作", ExecutionMode.GUIDED_STAGE, e.undoCommand)
         if (e.status == OperationStatus.UNDONE) return@withContext OperationActionOutcome(true, "该操作此前已还原", e.executionMode)
-        exec(e.undoCommand, "已还原「${e.title}」至系统初始 (${e.previousValue})", "还原失败", directUndo, "已还原「${e.title}」至系统初始").also { if (it.success) { inspector.patchAfterSnapshotChange(e, true); dao.update(e.copy(status = OperationStatus.UNDONE, updatedAtMillis = System.currentTimeMillis())) } }
+        val out = if (ready && splitUndoSegments(e.undoCommand).size > 1) {
+            val r = executeUndoSegments(e.undoCommand)
+            if (r.isSuccess) OperationActionOutcome(true, "已还原「${e.title}」至系统初始 (${e.previousValue})", ExecutionMode.SHIZUKU, e.undoCommand)
+            else OperationActionOutcome(false, "还原失败：${r.stderr.ifBlank { r.stdout }}", ExecutionMode.SHIZUKU, e.undoCommand)
+        } else {
+            exec(e.undoCommand, "已还原「${e.title}」至系统初始 (${e.previousValue})", "还原失败", directUndo, "已还原「${e.title}」至系统初始")
+        }
+        if (out.success) {
+            inspector.patchAfterSnapshotChange(e, true)
+            dao.update(e.copy(status = OperationStatus.UNDONE, updatedAtMillis = System.currentTimeMillis()))
+        }
+        out
     }
+
     suspend fun redoSnapshot(id: Long) = withContext(Dispatchers.IO) {
         val e = dao.getById(id) ?: return@withContext OperationActionOutcome(false, "未找到操作记录", ExecutionMode.GUIDED_STAGE)
         exec(e.applyCommand, "已重新应用「${e.title}」", "重新应用失败", directForSnapshot(e, e.appliedValue)).also { if (it.success) { inspector.patchAfterSnapshotChange(e, false); dao.update(e.copy(status = OperationStatus.APPLIED, executionMode = it.executionMode, updatedAtMillis = System.currentTimeMillis())) } }
     }
-    suspend fun undoAllApplied() = withContext(Dispatchers.IO) {
+
+    suspend fun undoAllApplied(
+        onProgress: ((RestoreProgressState) -> Unit)? = null,
+        isCancelled: (() -> Boolean)? = null
+    ): OperationActionOutcome = withContext(Dispatchers.IO) {
         val ready = shizukuReady()
         val list = dao.getAllAppliedOnce()
         val hasDirectUndoable = list.any { directForSnapshot(it, it.previousValue) != null }
-        if (!ready && !hasDirectUndoable) return@withContext OperationActionOutcome(false, "未连接或未授权 Shizuku，无法执行撤销还原，请先完成配对授权", ExecutionMode.GUIDED_STAGE)
-        if (list.isEmpty()) return@withContext OperationActionOutcome(true, "当前没有待还原的操作", ExecutionMode.SHIZUKU)
-        val now = System.currentTimeMillis(); val updated = ArrayList<OperationSnapshotEntity>(list.size); var err: String? = null
-        val res = if (ready) shizukuBridge.executeShellBatch(list.map { it.undoCommand }) else null
-        list.forEachIndexed { i, e ->
-            val ok = if (res != null) res[i].isSuccess else directForSnapshot(e, e.previousValue)?.invoke() == true
-            if (ok) { inspector.patchAfterSnapshotChange(e, true); updated.add(e.copy(status = OperationStatus.UNDONE, updatedAtMillis = now)) } else if (err == null && res != null) err = "还原失败：${res[i].stderr.ifBlank { res[i].stdout }}"
+        if (!ready && !hasDirectUndoable) {
+            return@withContext OperationActionOutcome(false, "未连接或未授权 Shizuku，无法执行撤销还原，请先完成配对授权", ExecutionMode.GUIDED_STAGE)
         }
-        if (updated.isNotEmpty()) dao.updateAll(updated)
-        if (updated.isEmpty()) OperationActionOutcome(false, err ?: "未连接或未授权 Shizuku，无法撤销还原需要系统权限的操作", if (ready) ExecutionMode.SHIZUKU else ExecutionMode.GUIDED_STAGE)
-        else OperationActionOutcome(true, "已将 ${updated.size} 项更改还原至系统初始状态", if (ready) ExecutionMode.SHIZUKU else ExecutionMode.SYSTEM_WRITE)
+        if (list.isEmpty()) {
+            return@withContext OperationActionOutcome(true, "当前没有待还原的操作", ExecutionMode.SHIZUKU)
+        }
+
+        val total = list.size
+        var completed = 0
+        var succeeded = 0
+        var failed = 0
+        var cancelled = false
+        var firstError: String? = null
+        val failedTitles = mutableListOf<String>()
+
+        onProgress?.invoke(
+            RestoreProgressState(
+                isRunning = true,
+                total = total,
+                completed = 0,
+                succeeded = 0,
+                failed = 0,
+                currentTitle = list.first().title,
+                currentCategory = list.first().category.labelZh
+            )
+        )
+
+        for (e in list) {
+            if (isCancelled?.invoke() == true) {
+                cancelled = true
+                break
+            }
+            onProgress?.invoke(
+                RestoreProgressState(
+                    isRunning = true,
+                    total = total,
+                    completed = completed,
+                    succeeded = succeeded,
+                    failed = failed,
+                    currentTitle = e.title,
+                    currentCategory = e.category.labelZh,
+                    failedTitles = failedTitles.toList()
+                )
+            )
+
+            val ok = if (ready) {
+                val r = executeUndoSegments(e.undoCommand, isCancelled)
+                if (!r.isSuccess && isCancelled?.invoke() == true) {
+                    cancelled = true
+                    break
+                }
+                if (!r.isSuccess && firstError == null) {
+                    firstError = r.stderr.ifBlank { r.stdout }.ifBlank { "执行失败" }
+                }
+                r.isSuccess
+            } else {
+                directForSnapshot(e, e.previousValue)?.invoke() == true
+            }
+
+            if (ok) {
+                inspector.patchAfterSnapshotChange(e, true)
+                dao.update(e.copy(status = OperationStatus.UNDONE, updatedAtMillis = System.currentTimeMillis()))
+                succeeded++
+            } else {
+                failed++
+                failedTitles.add(e.title)
+            }
+            completed++
+
+            onProgress?.invoke(
+                RestoreProgressState(
+                    isRunning = true,
+                    total = total,
+                    completed = completed,
+                    succeeded = succeeded,
+                    failed = failed,
+                    currentTitle = e.title,
+                    currentCategory = e.category.labelZh,
+                    failedTitles = failedTitles.toList()
+                )
+            )
+        }
+
+        val summary = when {
+            cancelled -> "已停止剩余操作：成功还原 $succeeded 项" + if (failed > 0) "，失败 $failed 项" else ""
+            succeeded == 0 -> firstError?.let { "还原失败：$it" } ?: "未连接或未授权 Shizuku，无法撤销还原需要系统权限的操作"
+            failed > 0 -> "已还原 $succeeded/$total 项，$failed 项未完成（可能已卸载或受限）"
+            else -> "已将 $succeeded 项更改还原至系统初始状态"
+        }
+
+        onProgress?.invoke(
+            RestoreProgressState(
+                isRunning = false,
+                total = total,
+                completed = completed,
+                succeeded = succeeded,
+                failed = failed,
+                currentTitle = if (cancelled) "已手动停止" else if (failed == 0) "全部还原完成" else "还原完成（含部分跳过）",
+                currentCategory = "",
+                finished = true,
+                cancelled = cancelled,
+                summaryMessage = summary,
+                failedTitles = failedTitles.toList()
+            )
+        )
+
+        val mode = if (ready) ExecutionMode.SHIZUKU else if (succeeded > 0) ExecutionMode.SYSTEM_WRITE else ExecutionMode.GUIDED_STAGE
+        OperationActionOutcome(success = succeeded > 0, messageZh = summary, executionMode = mode)
+    }
+
+    companion object {
+        internal fun splitUndoSegments(cmd: String, maxSegmentTriggerChars: Int = 900): List<String> {
+            val trimmed = cmd.trim()
+            if (trimmed.isEmpty() || trimmed.length <= maxSegmentTriggerChars || !trimmed.contains("; ")) {
+                return listOf(cmd)
+            }
+            val segments = mutableListOf<String>()
+            val buf = StringBuilder()
+            var inSingle = false
+            var inDouble = false
+            var blockDepth = 0
+            var i = 0
+            fun isWordBoundaryChar(ch: Char) = ch.isWhitespace() || ch == ';' || ch == '&' || ch == '|' || ch == '(' || ch == ')'
+            fun matchesKeyword(pos: Int, kw: String): Boolean {
+                val end = pos + kw.length
+                if (end > trimmed.length) return false
+                if (!trimmed.regionMatches(pos, kw, 0, kw.length)) return false
+                val beforeOk = pos == 0 || isWordBoundaryChar(trimmed[pos - 1])
+                val afterOk = end == trimmed.length || isWordBoundaryChar(trimmed[end])
+                return beforeOk && afterOk
+            }
+            while (i < trimmed.length) {
+                val c = trimmed[i]
+                when {
+                    c == '\\' && i + 1 < trimmed.length && !inSingle -> {
+                        buf.append(c).append(trimmed[i + 1])
+                        i += 2
+                        continue
+                    }
+                    c == '\'' && !inDouble -> { inSingle = !inSingle; buf.append(c) }
+                    c == '"' && !inSingle -> { inDouble = !inDouble; buf.append(c) }
+                    !inSingle && !inDouble -> {
+                        when {
+                            matchesKeyword(i, "for") -> { blockDepth++; buf.append("for"); i += 3; continue }
+                            matchesKeyword(i, "while") -> { blockDepth++; buf.append("while"); i += 5; continue }
+                            matchesKeyword(i, "until") -> { blockDepth++; buf.append("until"); i += 5; continue }
+                            matchesKeyword(i, "if") -> { blockDepth++; buf.append("if"); i += 2; continue }
+                            matchesKeyword(i, "done") -> { if (blockDepth > 0) blockDepth--; buf.append("done"); i += 4; continue }
+                            matchesKeyword(i, "fi") -> { if (blockDepth > 0) blockDepth--; buf.append("fi"); i += 2; continue }
+                            c == ';' && blockDepth == 0 && i + 1 < trimmed.length && trimmed[i + 1] == ' ' -> {
+                                val part = buf.toString().trim()
+                                if (part.isNotEmpty() && part != "true") segments.add(part)
+                                buf.setLength(0)
+                                i += 2
+                                continue
+                            }
+                            else -> buf.append(c)
+                        }
+                    }
+                    else -> buf.append(c)
+                }
+                i++
+            }
+            val tail = buf.toString().trim()
+            if (tail.isNotEmpty() && tail != "true") segments.add(tail)
+            return if (segments.isEmpty()) listOf(cmd) else segments
+        }
     }
 
     private suspend fun batchApply(items: List<OperationSnapshotEntity>, onOk: (OperationSnapshotEntity) -> Unit): Int {
@@ -272,6 +491,6 @@ class TunerRepository(private val context: Context, private val dao: OperationSn
     }
     suspend fun buildUndoScriptText() = withContext(Dispatchers.IO) {
         val list = dao.getAllAppliedOnce(); if (list.isEmpty()) return@withContext "# 当前没有需要还原的生效更改\n"
-        buildString { appendLine("#!/system/bin/sh\n# 三星净化 - One UI 8.5+ 一键可逆还原脚本 (${list.size} 项)\n"); list.forEach { appendLine("# [${it.category.labelZh}] ${it.title} (${it.targetIdentifier})\n${it.undoCommand}\n") } }
+        buildString { appendLine("#!/system/bin/sh\n# 三星净化 - One UI 一键可逆还原脚本 (${list.size} 项)\n"); list.forEach { appendLine("# [${it.category.labelZh}] ${it.title} (${it.targetIdentifier})\n${it.undoCommand}\n") } }
     }
 }

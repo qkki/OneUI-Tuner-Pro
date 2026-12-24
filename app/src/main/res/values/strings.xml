@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">三星净化</string>
-    <string name="app_subtitle">One UI 8.5+ 国行免 Root 可逆调校台</string>
+    <string name="app_subtitle">One UI 国行免 Root 可逆调校台</string>
     <string name="nav_overview">总览</string>
     <string name="nav_settings">系统微调</string>
     <string name="nav_background">后台管控</string>
